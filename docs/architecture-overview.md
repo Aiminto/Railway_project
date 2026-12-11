@@ -66,14 +66,14 @@ Web → Booking module
   2. BEGIN TRANSACTION (Postgres)
        - INSERT booking (status=PENDING, pnr)
        - INSERT seat_claim  → unique index rejects a duplicate (ADR-003)
-       - conditional UPDATE inventory (version-checked) (ADR-004)
+       - no inventory write: capacity is a cold-path value (ADR-004)
        - INSERT outbox row (BookingCreated)
      COMMIT
   3. call PaymentGateway.authorize(idempotencyKey = pnr:attempt)
   4. webhook → verified → UPDATE booking → CONFIRMED (separate tx)
   5. outbox relay → notification + search-cache invalidation
 ```
-Failure at step 3/4 → booking stays `PENDING`; expiry scheduler (ADR-012) reverts the seat claim after 600s.
+Failure at step 3/4 → booking stays `PENDING`; expiry scheduler (ADR-012) releases the seat claim after 600s.
 
 Full failure matrix: `data-concurrency.md` §5.
 
@@ -82,7 +82,7 @@ Full failure matrix: `data-concurrency.md` §5.
 ```
 Cancel use case (single Postgres transaction)
   - verify booking ∈ cancellable state
-  - DELETE seat_claim  (frees the seat)
+  - UPDATE seat_claim → status='RELEASED'  (frees the seat; row kept for audit)
   - UPDATE booking → CANCELLED
   - recompute refund from FareRule (PRD FR-REFUND-02)
   - INSERT outbox (BookingCancelled → notification)
@@ -151,6 +151,8 @@ src/
 
 ## 4. Monorepo layout
 
+> The **authoritative** tree is [`project-structure.md`](./project-structure.md) — this is the summary view.
+
 ```
 module-56-Rail/
   apps/
@@ -158,9 +160,13 @@ module-56-Rail/
     api/          NestJS 11 · Prisma
   packages/
     contracts/    generated TS client + shared enums   (ADR-010)
-  docs/
-    README.md  ADRs.md  architecture-overview.md
-    domain-model.md  data-concurrency.md  api-contract.md
+  docs/           see project-structure.md
+  api/
+    openapi.yaml  baseline contract (ADR-007)
+  db/             authoritative DDL (database-design.md)
+  infra/          docker · postgres · redis · monitoring
+  tests/          e2e (Playwright) · load (k6)
+  scripts/        openapi pipeline · spec drift check
   PRD.md
   docker-compose.yml
   pnpm-workspace.yaml

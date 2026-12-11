@@ -1,0 +1,180 @@
+// Railway Ticket Booking — Prisma schema.
+// Mirrors docs/database-design.md §3 (the SQL migrations under
+// prisma/migrations/ are authoritative; this schema must stay in sync).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Enums (database-design §3.1) ────────────────────────────────────────────
+
+enum booking_status {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  EXPIRED
+}
+
+enum seat_status {
+  ACTIVE
+  RELEASED
+}
+
+enum travel_class {
+  STANDARD
+  FIRST_CLASS
+  SLEEPER
+  BUSINESS
+  ACCESSIBLE
+}
+
+enum fare_type {
+  SINGLE
+  RETURN
+  SEASON
+  GROUP
+  CHILD
+  SENIOR
+  STUDENT
+}
+
+// ── Tables ──────────────────────────────────────────────────────────────────
+
+/// Read-only to Booking — wrapped by the schedule module (anti-corruption).
+/// Mirrors database-design §3.3 exactly (column-for-column).
+model Schedule {
+  id                  String   @id @default(uuid()) @db.Uuid
+  trainCode           String   @map("train_code")
+  originStation       String   @map("origin_station")
+  destinationStation  String   @map("destination_station")
+  journeyDate         DateTime @map("journey_date") @db.Date
+  departureAt         DateTime @map("departure_at") @db.Timestamptz(3)
+  arrivalAt           DateTime @map("arrival_at") @db.Timestamptz(3)
+  stationTimezone     String   @default("UTC") @map("station_timezone")
+  dayMask             Int      @default(127) @map("day_mask")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  seatMaps SeatMap[]
+  bookings Booking[]
+  // NOTE: seat_claims deliberately has no FK to schedules in the DDL — its
+  // only referential link is the composite FK to seat_maps. So there is no
+  // Prisma relation here either; the schema must mirror the database exactly.
+
+  @@index([originStation, destinationStation, journeyDate])
+  @@map("schedules")
+}
+
+/// What can be claimed for a run (domain-model §1.4).
+model SeatMap {
+  scheduleId  String       @map("schedule_id") @db.Uuid
+  carriage    String
+  seatNo      String       @map("seat_no")
+  travelClass travel_class @map("travel_class")
+  features    Json         @default("[]")
+  sellable    Boolean      @default(true)
+
+  schedule Schedule @relation(fields: [scheduleId], references: [id])
+
+  @@id([scheduleId, carriage, seatNo])
+  @@index([scheduleId, travelClass])
+  @@map("seat_maps")
+}
+
+model Booking {
+  id             String         @id @default(uuid()) @db.Uuid
+  pnr            String         @unique @db.VarChar(8)
+  userId         String?        @map("user_id") @db.Uuid
+  scheduleId     String         @map("schedule_id") @db.Uuid
+  journeyDate    DateTime       @map("journey_date") @db.Date
+  status         booking_status @default(PENDING)
+  totalAmount    BigInt         @map("total_amount")
+  currency       String         @db.VarChar(3)
+  fareBreakdown  Json           @map("fare_breakdown") @default("{}")
+  idempotencyKey String?        @map("idempotency_key") @db.VarChar(128)
+  expiresAt      DateTime       @map("expires_at") @db.Timestamptz(3)
+  version        Int            @default(0)
+  confirmedAt    DateTime?      @map("confirmed_at") @db.Timestamptz(3)
+  cancelledAt    DateTime?      @map("cancelled_at") @db.Timestamptz(3)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  schedule     Schedule           @relation(fields: [scheduleId], references: [id])
+  passengers   BookingPassenger[]
+  seatClaims   SeatClaim[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, expiresAt])
+  @@map("bookings")
+}
+
+model BookingPassenger {
+  id            String    @id @default(uuid()) @db.Uuid
+  bookingId     String    @map("booking_id") @db.Uuid
+  seq           Int
+  fullName      String    @map("full_name") @db.VarChar(200)
+  dateOfBirth   DateTime? @map("date_of_birth") @db.Date
+  idDocumentRef String?   @map("id_doc_ref") @db.VarChar(128)
+  fareType      fare_type @map("fare_type")
+  fareAmount    BigInt    @map("fare_amount")
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, seq])
+  @@map("booking_passengers")
+}
+
+model SeatClaim {
+  id          String       @id @default(uuid()) @db.Uuid
+  bookingId   String       @map("booking_id") @db.Uuid
+  scheduleId  String       @map("schedule_id") @db.Uuid
+  journeyDate DateTime     @map("journey_date") @db.Date
+  carriage    String
+  seatNo      String       @map("seat_no")
+  travelClass travel_class @map("travel_class")
+  status      seat_status  @default(ACTIVE)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  releasedAt  DateTime?    @map("released_at") @db.Timestamptz(3)
+
+  // ON DELETE RESTRICT (database-design §2): claims can never orphan.
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+
+  @@index([scheduleId, status])
+  @@index([bookingId])
+  @@map("seat_claims")
+}
+
+/// Transactional outbox (ADR-005): written in the same tx as the state change.
+model OutboxMessage {
+  id          String    @id @default(uuid()) @db.Uuid
+  eventId     String    @unique @map("event_id") @db.VarChar(200)
+  eventType   String    @map("event_type") @db.VarChar(100)
+  aggregateId String    @map("aggregate_id") @db.Uuid
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+
+  @@index([publishedAt])
+  @@map("outbox_messages")
+}
+
+/// Fare rules — evaluated by a pure function, no side effects (domain §1.9).
+model FareRule {
+  id         String    @id @default(uuid()) @db.Uuid
+  name       String    @db.VarChar(120)
+  type       fare_type
+  conditions Json      @default("{}")
+  /// Signed adjustment in minor units (negative = discount).
+  adjustment BigInt
+  priority   Int       @default(0)
+  validFrom  DateTime  @map("valid_from") @db.Timestamptz(3)
+  validTo    DateTime? @map("valid_to") @db.Timestamptz(3)
+
+  @@index([type, validFrom])
+  @@map("fare_rules")
+}

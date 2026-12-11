@@ -42,7 +42,7 @@ Source of truth for architectural decisions. Each ADR is immutable once **Accept
 
 - **Status:** Accepted
 - **Context:** `SELECT ... FOR UPDATE` on inventory rows serializes every booking for a train and caps throughput.
-- **Decision:** Seat claims are **inserts**, not updates — contention resolves at insert time via the unique index. Where a counter must be updated (class capacity), use a **version column with conditional update**, retrying bounded times.
+- **Decision:** Seat claims are **inserts**, not updates — contention resolves at insert time via the unique index. Counters are **never written on the booking hot path**; where a counter must be updated (only cold paths, e.g. operator capacity edits), use a **version column with conditional update**, retrying bounded times.
 - **Consequences:**
   - ✅ Contention is per-seat, not per-train — bookings for different seats never block each other.
   - ✅ Scales with number of seats, not with a global lock.
@@ -118,7 +118,7 @@ Source of truth for architectural decisions. Each ADR is immutable once **Accept
 
 - **Status:** Accepted
 - **Context:** `PRD.md` FR-BOOK-01 requires a 10-minute hold. Implicit status flags drift.
-- **Decision:** Booking status transitions are enumerated and enforced in the domain; a **scheduler releases `PENDING` bookings past TTL** by reverting seat claims in a transaction. All transitions emit a domain event.
+- **Decision:** Booking status transitions are enumerated and enforced in the domain; a **scheduler releases `PENDING` bookings past TTL** by releasing seat claims (`ACTIVE → RELEASED`) in a transaction. All transitions emit a domain event.
 - **Consequences:**
   - ✅ Every state change is auditable and drives notifications.
   - ⚠️ Scheduler must be idempotent (use `FOR UPDATE SKIP LOCKED` semantics on expiry scans).

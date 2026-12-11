@@ -1,0 +1,2518 @@
+# =============================================================================
+# Railway Ticket Booking System — OpenAPI 3.0.3
+# =============================================================================
+# NOTE (ADR-007): The canonical spec is *generated* from NestJS DTOs and this
+#   file is normally a build artifact. It is authored here first to establish
+#   the contract before implementation. Once DTOs exist, CI must fail on any
+#   diff between the generated output and this file.
+#
+# Conventions
+#   Base path      /api/v1
+#   Money          integer minor units + ISO-4217 currency (INV-M01)
+#   Dates          journey dates are LOCAL station dates, YYYY-MM-DD (JourneyDate VO)
+#   Datetimes      ISO-8601 with offset
+#   Auth           Bearer access token (JWT, 10 min) + rotating refresh cookie
+#   Idempotency    `Idempotency-Key` header REQUIRED on POSTs that create
+#                  money or seat state (FR-14, INV-M03, INV-G05)
+#   Pagination     ?page=&limit=  +  X-Total-Count response header
+#   Errors         always `{ "error": { code, message, details[] } }`
+#
+# Status enums mirror docs/domain-model.md §2 and the DDL in
+# docs/database-design.md §3. Do not drift from them.
+# =============================================================================
+
+openapi: 3.0.3
+
+info:
+  title: Railway Ticket Booking System API
+  version: 1.0.0
+  description: |
+    Passenger-facing API for searching, booking, paying for, and managing
+    railway tickets.
+
+    ## Seat reservation guarantees
+    A seat can be held by at most one active booking. Attempts to claim an
+    already-claimed seat return `409 SEAT_UNAVAILABLE` — this is a normal
+    business outcome, not an error condition, and must not be retried
+    automatically (`docs/concurrency.md` §6.1).
+
+    ## Reservation hold
+    A newly created booking is held for **600 seconds** (`expiresAt`).
+    Unpaid bookings past `expiresAt` are expired by a background job and their
+    seats released.
+  contact:
+    name: Platform Team
+  license:
+    name: Proprietary
+
+servers:
+  - url: https://api.example.com/api/v1
+    description: Production
+  - url: https://api.staging.example.com/api/v1
+    description: Staging
+  - url: http://localhost:3000/api/v1
+    description: Local development
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Auth
+    description: Registration, login, token lifecycle
+  - name: Users
+    description: Profile and saved passengers
+  - name: Stations
+    description: Station lookup and typeahead
+  - name: Trains
+    description: Trains, schedules, availability, seat maps
+  - name: Search
+    description: Journey search
+  - name: Booking
+    description: Booking lifecycle — create, cancel, reschedule
+  - name: Ticket
+    description: E-ticket retrieval
+  - name: Payment
+    description: Payment initiation, status, gateway webhook
+  - name: Refund
+    description: Refund status and history
+
+# =============================================================================
+# PATHS
+# =============================================================================
+paths:
+
+  # ---------------------------------------------------------------------------
+  # Auth
+  # ---------------------------------------------------------------------------
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new passenger
+      description: |
+        Requires OTP verification. Exactly one of `email` or `phone` must be
+        supplied. `otpCode` is obtained from the pre-verification step.
+      security: []
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Registered
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in
+      description: |
+        Returns a short-lived access token and sets an httpOnly refresh cookie.
+        Accounts with `mfaEnabled` require `otpCode` on a second step.
+      security: []
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate the refresh token
+      description: |
+        Reads the httpOnly refresh cookie. The presented token is invalidated
+        and a new one issued (rotation). Reuse of a rotated token revokes the
+        whole session family.
+      security: []
+      operationId: refreshTokens
+      responses:
+        '200':
+          description: New token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPairEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the current refresh session
+      operationId: logout
+      responses:
+        '204':
+          description: Revoked
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  # ---------------------------------------------------------------------------
+  # Users
+  # ---------------------------------------------------------------------------
+  /users/me:
+    get:
+      tags: [Users]
+      summary: Get the current user
+      operationId: getCurrentUser
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+    patch:
+      tags: [Users]
+      summary: Update profile
+      operationId: updateCurrentUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /users/me/saved-passengers:
+    get:
+      tags: [Users]
+      summary: List saved passengers
+      operationId: listSavedPassengers
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Saved passengers
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedPassengerListEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+    post:
+      tags: [Users]
+      summary: Add a saved passenger
+      operationId: createSavedPassenger
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSavedPassengerRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedPassengerEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /users/me/saved-passengers/{passengerId}:
+    delete:
+      tags: [Users]
+      summary: Remove a saved passenger
+      operationId: deleteSavedPassenger
+      parameters:
+        - $ref: '#/components/parameters/PassengerId'
+      responses:
+        '204':
+          description: Removed
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ---------------------------------------------------------------------------
+  # Stations
+  # ---------------------------------------------------------------------------
+  /stations:
+    get:
+      tags: [Stations]
+      summary: List stations
+      operationId: listStations
+      security: []
+      parameters:
+        - name: countryCode
+          in: query
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 2
+        - name: q
+          in: query
+          description: Free-text filter on name or city
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Stations
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StationListEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /stations/{code}:
+    get:
+      tags: [Stations]
+      summary: Get a station by code
+      operationId: getStation
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/StationCode'
+      responses:
+        '200':
+          description: Station
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StationEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /stations/suggest:
+    get:
+      tags: [Stations]
+      summary: Typeahead suggestions for origin/destination
+      operationId: suggestStations
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Partial station name, city, or code
+          schema:
+            type: string
+            minLength: 2
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 10
+      responses:
+        '200':
+          description: Suggestions, ranked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StationSuggestionListEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+
+  # ---------------------------------------------------------------------------
+  # Trains
+  # ---------------------------------------------------------------------------
+  /trains:
+    get:
+      tags: [Trains]
+      summary: List trains
+      operationId: listTrains
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Train code or name fragment
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Trains
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainListEnvelope'
+
+  /trains/{trainId}:
+    get:
+      tags: [Trains]
+      summary: Get a train
+      operationId: getTrain
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TrainId'
+      responses:
+        '200':
+          description: Train
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /trains/{trainId}/schedules:
+    get:
+      tags: [Trains]
+      summary: List schedules for a train
+      operationId: listTrainSchedules
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TrainId'
+        - name: from
+          in: query
+          description: Inclusive lower bound, YYYY-MM-DD
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          description: Inclusive upper bound, YYYY-MM-DD
+          schema:
+            type: string
+            format: date
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Schedules
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleListEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /schedules/{scheduleId}/availability:
+    get:
+      tags: [Trains]
+      summary: Seat availability by class for one run
+      description: |
+        Served from a short-TTL cache (15 s) and may be stale. This value is a
+        **display hint only** — the booking transaction re-verifies against the
+        database, so a stale value can never cause an over-sale (BR-17).
+      operationId: getScheduleAvailability
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ScheduleId'
+      responses:
+        '200':
+          description: Availability per class
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AvailabilityEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /schedules/{scheduleId}/seat-map:
+    get:
+      tags: [Trains]
+      summary: Seat map for one run
+      description: Occupied seats reflect committed `ACTIVE` seat claims.
+      operationId: getSeatMap
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ScheduleId'
+      responses:
+        '200':
+          description: Seat map
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeatMapEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ---------------------------------------------------------------------------
+  # Search
+  # ---------------------------------------------------------------------------
+  /search:
+    post:
+      tags: [Search]
+      summary: Search journeys
+      description: |
+        `POST` (not `GET`) because the query carries a structured passenger and
+        class filter set. Results are cached for 60 s keyed on the request hash.
+      operationId: searchJourneys
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchRequest'
+      responses:
+        '200':
+          description: Ranked results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponseEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /search/suggestions:
+    get:
+      tags: [Search]
+      summary: Origin/destination typeahead
+      operationId: searchSuggestions
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 2
+      responses:
+        '200':
+          description: Suggestions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StationSuggestionListEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+
+  # ---------------------------------------------------------------------------
+  # Booking
+  # ---------------------------------------------------------------------------
+  /bookings:
+    post:
+      tags: [Booking]
+      summary: Create a booking
+      description: |
+        Creates a `PENDING` booking and claims the requested seats in a single
+        database transaction.
+
+        * `Idempotency-Key` is **required** — a replay returns the original
+          response with the same PNR, never a second booking (RC-09).
+        * If the seat is already claimed the request fails with
+          `409 SEAT_UNAVAILABLE`; **do not auto-retry** (concurrency §6.1).
+        * The booking holds its seats until `expiresAt` (600 s).
+      operationId: createBooking
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+      responses:
+        '201':
+          description: Booking created and held
+          headers:
+            Location:
+              description: URL of the created booking
+              schema:
+                type: string
+                format: uri
+            X-Correlation-Id:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            `SEAT_UNAVAILABLE`, `CLASS_SOLD_OUT`, `IDEMPOTENCY_KEY_REUSED`,
+            or `FARE_RULE_VIOLATION`. Never retried automatically.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+              examples:
+                seatTaken:
+                  summary: Another passenger holds this seat
+                  value:
+                    error:
+                      code: SEAT_UNAVAILABLE
+                      message: Seat 12A is no longer available.
+                      details:
+                        - field: seats[0]
+                          issue: claimed by another booking
+                soldOut:
+                  summary: Entire class exhausted
+                  value:
+                    error:
+                      code: CLASS_SOLD_OUT
+                      message: No seats remain in this class.
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+    get:
+      tags: [Booking]
+      summary: List my bookings
+      operationId: listBookings
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Bookings, newest first
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingListEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /bookings/{pnr}:
+    get:
+      tags: [Booking]
+      summary: Get a booking by PNR
+      description: |
+        Only the owning passenger may read a booking; operators may read any
+        (BR-31, INV-G04). Non-owners receive `404`, not `403`, to avoid
+        confirming PNR existence.
+      operationId: getBooking
+      parameters:
+        - $ref: '#/components/parameters/Pnr'
+      responses:
+        '200':
+          description: Booking
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /bookings/{pnr}/cancellation-quote:
+    get:
+      tags: [Booking]
+      summary: Preview the refund before cancelling
+      description: |
+        The quoted `refundAmount` is exactly what will be refunded if the
+        cancellation is confirmed (BR-25).
+      operationId: getCancellationQuote
+      parameters:
+        - $ref: '#/components/parameters/Pnr'
+      responses:
+        '200':
+          description: Quote
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancellationQuoteEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`ILLEGAL_TRANSITION` — booking is not cancellable'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /bookings/{pnr}/cancel:
+    post:
+      tags: [Booking]
+      summary: Cancel a booking
+      description: |
+        Releases the seat claims and computes the refund in one transaction.
+        The refund itself is asynchronous and tracked under `Refund`.
+
+        Idempotent: cancelling an already-cancelled booking returns `200` with
+        the unchanged booking rather than an error (INV-G05).
+      operationId: cancelBooking
+      parameters:
+        - $ref: '#/components/parameters/Pnr'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelBookingRequest'
+      responses:
+        '200':
+          description: Cancelled (or already cancelled)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`ILLEGAL_TRANSITION` — past cutoff or already terminal'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /bookings/{pnr}/reschedule:
+    post:
+      tags: [Booking]
+      summary: Change journey date or train
+      description: |
+        Releases the original seat claim and creates the new one **in a single
+        transaction** — never both, never neither (BR-14). Any fare difference
+        is charged or credited per policy.
+      operationId: rescheduleBooking
+      parameters:
+        - $ref: '#/components/parameters/Pnr'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RescheduleRequest'
+      responses:
+        '200':
+          description: Rescheduled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`ILLEGAL_TRANSITION` or `SEAT_UNAVAILABLE` on the new run'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  # ---------------------------------------------------------------------------
+  # Ticket
+  # ---------------------------------------------------------------------------
+  /tickets/{pnr}:
+    get:
+      tags: [Ticket]
+      summary: Get the e-ticket
+      description: |
+        Returns a signed, expiring QR payload. The signature is verifiable
+        offline; tampering invalidates it (BR-29). A ticket for a `CANCELLED`
+        or `EXPIRED` booking fails validation at the gate.
+      operationId: getTicket
+      parameters:
+        - $ref: '#/components/parameters/Pnr'
+      responses:
+        '200':
+          description: E-ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`ILLEGAL_TRANSITION` — booking not in a ticketable state'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /tickets/{pnr}/wallet-pass:
+    get:
+      tags: [Ticket]
+      summary: Wallet pass payload
+      description: Apple Wallet / Google Wallet pass content. Phase 2.
+      operationId: getWalletPass
+      parameters:
+        - $ref: '#/components/parameters/Pnr'
+        - name: platform
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [apple, google]
+      responses:
+        '200':
+          description: Pass payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletPassEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          description: Feature not enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  # ---------------------------------------------------------------------------
+  # Payment
+  # ---------------------------------------------------------------------------
+  /bookings/{pnr}/pay:
+    post:
+      tags: [Payment]
+      summary: Initiate payment for a booking
+      description: |
+        Authorises the charge with the payment gateway. The booking remains
+        `PENDING` until a **signature-verified webhook** confirms the payment
+        (BR-19) — a client-reported success never confirms a booking.
+
+        The idempotency key is derived from `pnr:attempt` server-side; the
+        header key prevents duplicate initiation from the client.
+      operationId: initiatePayment
+      parameters:
+        - $ref: '#/components/parameters/Pnr'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InitiatePaymentRequest'
+      responses:
+        '202':
+          description: Accepted — awaiting gateway confirmation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSessionEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`ILLEGAL_TRANSITION`, `IDEMPOTENCY_KEY_REUSED`, or booking expired'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/GatewayError'
+
+  /payments/{pnr}:
+    get:
+      tags: [Payment]
+      summary: Payment status for a booking
+      operationId: getPayment
+      parameters:
+        - $ref: '#/components/parameters/Pnr'
+      responses:
+        '200':
+          description: Payment(s) for the booking, newest attempt first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentListEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /payments/webhook:
+    post:
+      tags: [Payment]
+      summary: Gateway webhook
+      description: |
+        **Not client-callable.** Signature is verified against the gateway
+        secret before any state change.
+
+        Delivery is at-least-once: `eventId` is unique, so a duplicate is
+        acknowledged with `200` and ignored (RC-08). If the booking is already
+        `EXPIRED` or `CANCELLED`, the capture is rejected and automatically
+        refunded (BR-15, RC-02).
+      operationId: paymentWebhook
+      security: []
+      parameters:
+        - name: X-Gateway-Signature
+          in: header
+          required: true
+          description: HMAC-SHA256 of the raw body, hex-encoded
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentWebhookRequest'
+      responses:
+        '200':
+          description: Accepted (including duplicates — idempotent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookAckEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          description: Invalid or missing signature — no state change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  # ---------------------------------------------------------------------------
+  # Refund
+  # ---------------------------------------------------------------------------
+  /refunds:
+    get:
+      tags: [Refund]
+      summary: List my refunds
+      operationId: listRefunds
+      parameters:
+        - name: pnr
+          in: query
+          description: Restrict to one booking
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Refunds, newest first
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundListEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /refunds/{refundId}:
+    get:
+      tags: [Refund]
+      summary: Get a refund
+      description: Settlement takes 5–7 business days (BR-26).
+      operationId: getRefund
+      parameters:
+        - $ref: '#/components/parameters/RefundId'
+      responses:
+        '200':
+          description: Refund
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+# =============================================================================
+# COMPONENTS
+# =============================================================================
+components:
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Short-lived access token (10 minutes). The refresh token lives in an
+        httpOnly, Secure, SameSite=Strict cookie and is rotated on use
+        (ADR-006).
+
+  # ---------------------------------------------------------------------------
+  # Parameters
+  # ---------------------------------------------------------------------------
+  parameters:
+    Pnr:
+      name: pnr
+      in: path
+      required: true
+      description: Passenger Name Record — public booking reference
+      schema:
+        $ref: '#/components/schemas/Pnr'
+    PassengerId:
+      name: passengerId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    StationCode:
+      name: code
+      in: path
+      required: true
+      schema:
+        type: string
+    TrainId:
+      name: trainId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ScheduleId:
+      name: scheduleId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RefundId:
+      name: refundId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Client-generated unique key. Reuse with an identical body replays the
+        original response; reuse with a different body returns
+        `409 IDEMPOTENCY_KEY_REUSED`. Required on every POST that creates money
+        or seat state (FR-14, INV-M03, INV-G05).
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  # ---------------------------------------------------------------------------
+  # Headers
+  # ---------------------------------------------------------------------------
+  headers:
+    XCorrelationId:
+      description: Echoed from the request or generated; quote it in support tickets
+      schema:
+        type: string
+    XTotalCount:
+      description: Total matching rows across all pages
+      schema:
+        type: integer
+    XRateLimitLimit:
+      description: Requests permitted in the current window
+      schema:
+        type: integer
+    XRateLimitRemaining:
+      description: Requests remaining in the current window
+      schema:
+        type: integer
+    XRateLimitReset:
+      description: Unix seconds when the window resets
+      schema:
+        type: integer
+
+  # ---------------------------------------------------------------------------
+  # Reusable responses
+  # ---------------------------------------------------------------------------
+  responses:
+    ValidationFailed:
+      description: Request body or parameters failed validation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: VALIDATION_FAILED
+              message: One or more fields are invalid.
+              details:
+                - field: journeyDate
+                  issue: must be today or later
+    Unauthenticated:
+      description: Missing, expired, or revoked access token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: UNAUTHENTICATED
+              message: Access token has expired.
+    Forbidden:
+      description: Authenticated but not permitted
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: FORBIDDEN
+              message: This action requires the OPERATOR role.
+    NotFound:
+      description: Resource not found (also returned for resources the caller may not see)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: BOOKING_NOT_FOUND
+              message: No booking matches that reference.
+    Conflict:
+      description: Conflict with current state
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unprocessable:
+      description: Well-formed but violates a business or fare rule
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: FARE_RULE_VIOLATION
+              message: This fare requires 14 days advance purchase.
+    RateLimited:
+      description: Too many requests
+      headers:
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/XRateLimitLimit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/XRateLimitRemaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/XRateLimitReset'
+        Retry-After:
+          description: Seconds to wait before retrying
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: RATE_LIMITED
+              message: Too many requests. Retry after 12 seconds.
+    GatewayError:
+      description: Payment gateway unreachable or returned an error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: GATEWAY_ERROR
+              message: Payment provider is temporarily unavailable.
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: Something went wrong. Quote correlationId to support.
+
+  # ---------------------------------------------------------------------------
+  # Schemas — generic
+  # ---------------------------------------------------------------------------
+  schemas:
+
+    Envelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          description: The resource or collection
+        meta:
+          type: object
+          required: [correlationId]
+          properties:
+            correlationId:
+              type: string
+            page:
+              type: integer
+            limit:
+              type: integer
+            total:
+              type: integer
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          description: Human-readable, safe to display
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+
+    ErrorDetail:
+      type: object
+      required: [field, issue]
+      properties:
+        field:
+          type: string
+          description: Dot/bracket path into the request body
+          example: seats[0].seatNo
+        issue:
+          type: string
+
+    ErrorCode:
+      type: string
+      description: |
+        Machine-readable error codes.
+        `4xx` codes are terminal for the request — only `429` and `5xx` should
+        ever be retried. `409 SEAT_UNAVAILABLE` in particular is a business
+        outcome and must **not** be retried automatically.
+      enum:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - FORBIDDEN
+        - BOOKING_NOT_FOUND
+        - TRAIN_NOT_FOUND
+        - STATION_NOT_FOUND
+        - SEAT_UNAVAILABLE
+        - CLASS_SOLD_OUT
+        - ILLEGAL_TRANSITION
+        - IDEMPOTENCY_KEY_REUSED
+        - FARE_RULE_VIOLATION
+        - RATE_LIMITED
+        - GATEWAY_ERROR
+        - INTERNAL_ERROR
+
+    Money:
+      type: object
+      description: Integer minor units — never a float (INV-M01)
+      required: [amount, currency]
+      properties:
+        amount:
+          type: integer
+          format: int64
+          description: Amount in minor units (cents)
+          example: 4550
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          minLength: 3
+          maxLength: 3
+          example: USD
+
+    Pnr:
+      type: string
+      description: 6–8 uppercase alphanumeric characters, globally unique
+      pattern: '^[A-Z0-9]{6,8}$'
+      example: K7QM4X2
+
+    JourneyDate:
+      type: string
+      format: date
+      description: |
+        **Local station date**, `YYYY-MM-DD` — not a UTC timestamp. A departure
+        is a wall-clock time at the origin station (JourneyDate VO).
+      example: '2026-12-24'
+
+    TravelClass:
+      type: string
+      enum:
+        - STANDARD
+        - FIRST_CLASS
+        - SLEEPER
+        - BUSINESS
+        - ACCESSIBLE
+
+    FareType:
+      type: string
+      enum:
+        - SINGLE
+        - RETURN
+        - SEASON
+        - GROUP
+        - CHILD
+        - SENIOR
+        - STUDENT
+
+    BookingStatus:
+      type: string
+      description: Transitions follow the state machine in domain-model.md §7.4
+      enum:
+        - PENDING
+        - CONFIRMED
+        - CANCELLED
+        - COMPLETED
+        - EXPIRED
+
+    PaymentStatus:
+      type: string
+      description: Also used for refund state, per the `refunds.status` column
+      enum:
+        - INITIATED
+        - AUTHORIZED
+        - CAPTURED
+        - FAILED
+        - REFUNDED
+
+    TicketStatus:
+      type: string
+      enum:
+        - VALID
+        - USED
+        - EXPIRED
+        - CANCELLED
+
+    SeatMapStatus:
+      type: string
+      description: |
+        Display state of a seat on the map. Distinct from the internal
+        `seat_claims.status` (`ACTIVE`/`RELEASED`), which is never exposed.
+      enum:
+        - AVAILABLE
+        - OCCUPIED
+        - UNSELLABLE
+
+    # ---------------------------------------------------------------------------
+    # Auth
+    # ---------------------------------------------------------------------------
+    RegisterRequest:
+      type: object
+      required: [fullName, otpCode]
+      properties:
+        email:
+          type: string
+          format: email
+          description: Exactly one of `email` or `phone`
+        phone:
+          type: string
+          description: E.164. Exactly one of `email` or `phone`
+          example: '+14155550123'
+        password:
+          type: string
+          format: password
+          minLength: 10
+          maxLength: 128
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 120
+        otpCode:
+          type: string
+          pattern: '^[0-9]{6}$'
+      not:
+        required: [email, phone]
+        description: Supply exactly one contact channel (validated server-side)
+
+    LoginRequest:
+      type: object
+      required: [identifier]
+      properties:
+        identifier:
+          type: string
+          description: Email or phone
+        password:
+          type: string
+          format: password
+        otpCode:
+          type: string
+          description: Required when MFA is enabled
+          pattern: '^[0-9]{6}$'
+
+    TokenPair:
+      type: object
+      required: [accessToken, expiresAt]
+      properties:
+        accessToken:
+          type: string
+          description: JWT, 10-minute lifetime
+        expiresAt:
+          type: string
+          format: date-time
+        refreshTokenExpiresAt:
+          type: string
+          format: date-time
+          description: Mirrors the httpOnly cookie lifetime
+
+    AuthSession:
+      type: object
+      required: [user, tokens]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        tokens:
+          $ref: '#/components/schemas/TokenPair'
+
+    AuthSessionEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthSession'
+
+    TokenPairEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/TokenPair'
+
+    # ---------------------------------------------------------------------------
+    # Users
+    # ---------------------------------------------------------------------------
+    User:
+      type: object
+      required: [id, fullName, role, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+        fullName:
+          type: string
+        role:
+          type: string
+          enum: [PASSENGER, OPERATOR, ADMIN]
+        mfaEnabled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    UpdateUserRequest:
+      type: object
+      minProperties: 1
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 120
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+
+    SavedPassenger:
+      type: object
+      required: [id, fullName, fareType]
+      properties:
+        id:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+        dateOfBirth:
+          type: string
+          format: date
+          nullable: true
+        fareType:
+          $ref: '#/components/schemas/FareType'
+        idDocumentRef:
+          type: string
+          nullable: true
+          description: Stored encrypted; returned masked
+
+    CreateSavedPassengerRequest:
+      type: object
+      required: [fullName, fareType]
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 120
+        dateOfBirth:
+          type: string
+          format: date
+        fareType:
+          $ref: '#/components/schemas/FareType'
+        idDocumentRef:
+          type: string
+
+    UserEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/User'
+
+    SavedPassengerEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/SavedPassenger'
+
+    SavedPassengerListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/SavedPassenger'
+
+    # ---------------------------------------------------------------------------
+    # Stations
+    # ---------------------------------------------------------------------------
+    Station:
+      type: object
+      required: [code, name, city, countryCode, timezone]
+      properties:
+        code:
+          type: string
+          description: IATA-style or national station code
+          example: PAR
+        name:
+          type: string
+        city:
+          type: string
+        countryCode:
+          type: string
+          minLength: 2
+          maxLength: 2
+        timezone:
+          type: string
+          description: IANA zone — governs how `journeyDate` is interpreted
+          example: Europe/Paris
+        platforms:
+          type: integer
+
+    StationSuggestion:
+      type: object
+      required: [code, name, city]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        city:
+          type: string
+        score:
+          type: number
+          format: float
+          description: Relevance, higher is better
+
+    StationEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Station'
+
+    StationListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Station'
+
+    StationSuggestionListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/StationSuggestion'
+
+    # ---------------------------------------------------------------------------
+    # Trains / schedules
+    # ---------------------------------------------------------------------------
+    Train:
+      type: object
+      required: [id, code, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          example: TGV-6742
+        name:
+          type: string
+        operator:
+          type: string
+        amenities:
+          type: array
+          items:
+            type: string
+            enum: [wifi, power, catering, quiet_carriage, bicycle]
+
+    Schedule:
+      type: object
+      required:
+        [id, trainId, origin, destination, journeyDate, departureAt, arrivalAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        trainId:
+          type: string
+          format: uuid
+        trainCode:
+          type: string
+        origin:
+          $ref: '#/components/schemas/Station'
+        destination:
+          $ref: '#/components/schemas/Station'
+        journeyDate:
+          $ref: '#/components/schemas/JourneyDate'
+        departureAt:
+          type: string
+          format: date-time
+          description: Instant of departure
+        arrivalAt:
+          type: string
+          format: date-time
+        durationMinutes:
+          type: integer
+        dayMask:
+          type: integer
+          description: Bitmask, Monday = 1 … Sunday = 64
+
+    ClassAvailability:
+      type: object
+      required: [travelClass, capacity, available]
+      properties:
+        travelClass:
+          $ref: '#/components/schemas/TravelClass'
+        capacity:
+          type: integer
+          description: Sellable seats for this class
+        available:
+          type: integer
+          description: |
+            `capacity − ACTIVE claims`, never negative (INV-S04).
+            **A display hint only** — the booking transaction re-verifies.
+        held:
+          type: integer
+          description: Seats held by in-flight checkouts (soft holds)
+
+    Seat:
+      type: object
+      required: [carriage, seatNo, travelClass, status]
+      properties:
+        carriage:
+          type: string
+          example: 'B'
+        seatNo:
+          type: string
+          example: 12A
+        travelClass:
+          $ref: '#/components/schemas/TravelClass'
+        status:
+          $ref: '#/components/schemas/SeatMapStatus'
+        features:
+          type: array
+          description: From `seat_maps.features`
+          items:
+            type: string
+            enum: [window, aisle, table, quiet, accessible, power, bicycle]
+
+    SeatMap:
+      type: object
+      required: [scheduleId, carriages]
+      properties:
+        scheduleId:
+          type: string
+          format: uuid
+        journeyDate:
+          $ref: '#/components/schemas/JourneyDate'
+        carriages:
+          type: array
+          items:
+            type: object
+            required: [carriage, seats]
+            properties:
+              carriage:
+                type: string
+              travelClass:
+                $ref: '#/components/schemas/TravelClass'
+              seats:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Seat'
+
+    TrainEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Train'
+
+    TrainListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Train'
+
+    ScheduleEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Schedule'
+
+    ScheduleListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Schedule'
+
+    AvailabilityEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [scheduleId, classes]
+              properties:
+                scheduleId:
+                  type: string
+                  format: uuid
+                journeyDate:
+                  $ref: '#/components/schemas/JourneyDate'
+                generatedAt:
+                  type: string
+                  format: date-time
+                stale:
+                  type: boolean
+                  description: True when served from cache
+                classes:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ClassAvailability'
+
+    SeatMapEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/SeatMap'
+
+    # ---------------------------------------------------------------------------
+    # Search
+    # ---------------------------------------------------------------------------
+    PassengerCounts:
+      type: object
+      required: [adults]
+      properties:
+        adults:
+          type: integer
+          minimum: 1
+          maximum: 9
+        children:
+          type: integer
+          minimum: 0
+          maximum: 8
+          description: Charged at child fare
+        infants:
+          type: integer
+          minimum: 0
+          maximum: 8
+          description: Not seated; travels on lap
+
+    SearchRequest:
+      type: object
+      required: [origin, destination, journeyDate, passengers]
+      properties:
+        origin:
+          type: string
+          description: Station code
+          example: PAR
+        destination:
+          type: string
+          example: LYS
+        journeyDate:
+          $ref: '#/components/schemas/JourneyDate'
+        flexibleDays:
+          type: integer
+          minimum: 0
+          maximum: 3
+          default: 0
+          description: Include ±N days in the result set
+        passengers:
+          $ref: '#/components/schemas/PassengerCounts'
+        travelClasses:
+          type: array
+          description: Empty or omitted = all classes
+          items:
+            $ref: '#/components/schemas/TravelClass'
+        sort:
+          type: string
+          enum: [departure, duration, fare]
+          default: departure
+        maxResults:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+
+    FareAdjustment:
+      type: object
+      required: [code, label, amount]
+      properties:
+        code:
+          type: string
+          description: 'fare_rules.code, or a promotion code'
+          example: PEAK_SURCHARGE
+        label:
+          type: string
+          example: Peak hour surcharge
+        amount:
+          type: integer
+          format: int64
+          description: Signed minor units; negative = discount
+        fareType:
+          $ref: '#/components/schemas/FareType'
+
+    FareBreakdown:
+      type: object
+      description: |
+        All-inclusive. The `total` shown here is exactly what will be charged
+        — no fee may appear after submission (BR-06, INV-M04).
+      required: [baseFare, taxes, fees, total]
+      properties:
+        baseFare:
+          type: integer
+          format: int64
+        adjustments:
+          type: array
+          items:
+            $ref: '#/components/schemas/FareAdjustment'
+        taxes:
+          type: integer
+          format: int64
+        fees:
+          type: integer
+          format: int64
+        total:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        perPassenger:
+          type: integer
+          format: int64
+          nullable: true
+
+    SearchResult:
+      type: object
+      required: [schedule, availability, fare]
+      properties:
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        availability:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClassAvailability'
+        fare:
+          $ref: '#/components/schemas/FareBreakdown'
+        cheapest:
+          type: boolean
+
+    SearchResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [results]
+              properties:
+                results:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SearchResult'
+                flexibleDates:
+                  type: array
+                  description: Fare indications for adjacent dates
+                  items:
+                    type: object
+                    properties:
+                      journeyDate:
+                        $ref: '#/components/schemas/JourneyDate'
+                      lowestFare:
+                        type: integer
+                        format: int64
+                stale:
+                  type: boolean
+                  description: True when served from cache (≤ 60 s old)
+
+    # ---------------------------------------------------------------------------
+    # Booking
+    # ---------------------------------------------------------------------------
+    PassengerInput:
+      type: object
+      required: [fullName, fareType]
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 120
+        dateOfBirth:
+          type: string
+          format: date
+        fareType:
+          $ref: '#/components/schemas/FareType'
+        idDocumentRef:
+          type: string
+          description: Optional; required on ID-checked routes
+        savedPassengerId:
+          type: string
+          format: uuid
+          description: Populate fields from a saved passenger
+
+    SeatPreference:
+      type: string
+      enum: [WINDOW, AISLE, QUIET, ACCESSIBLE, ANY]
+      default: ANY
+
+    SeatSelection:
+      type: object
+      description: |
+        Either an explicit seat (`carriage` + `seatNo`) or a preference to be
+        auto-assigned. Explicit seats are validated against the seat map and
+        the `sellable` flag (BR-03, BR-04).
+      properties:
+        carriage:
+          type: string
+        seatNo:
+          type: string
+        preference:
+          $ref: '#/components/schemas/SeatPreference'
+
+    CreateBookingRequest:
+      type: object
+      required: [scheduleId, journeyDate, passengers]
+      properties:
+        scheduleId:
+          type: string
+          format: uuid
+        journeyDate:
+          $ref: '#/components/schemas/JourneyDate'
+        passengers:
+          type: array
+          minItems: 1
+          maxItems: 9
+          description: One entry per traveller (BR-01)
+          items:
+            $ref: '#/components/schemas/PassengerInput'
+        seats:
+          type: array
+          description: |
+            Optional. One selection per passenger; omitted or partial →
+            auto-assignment (BR-02, US-05). Never yields an occupied or
+            non-existent seat (BR-08).
+          items:
+            $ref: '#/components/schemas/SeatSelection'
+        promoCode:
+          type: string
+          maxLength: 32
+
+    SeatClaim:
+      type: object
+      required: [carriage, seatNo, travelClass, status]
+      properties:
+        carriage:
+          type: string
+        seatNo:
+          type: string
+        travelClass:
+          $ref: '#/components/schemas/TravelClass'
+        status:
+          type: string
+          description: Internal claim state, surfaced read-only
+          enum: [ACTIVE, RELEASED]
+        passengerIndex:
+          type: integer
+          description: Index into `passengers`
+
+    BookingPassenger:
+      type: object
+      required: [seq, fullName, fareType, fareAmount]
+      properties:
+        seq:
+          type: integer
+        fullName:
+          type: string
+        dateOfBirth:
+          type: string
+          format: date
+          nullable: true
+        fareType:
+          $ref: '#/components/schemas/FareType'
+        fareAmount:
+          type: integer
+          format: int64
+        ticketStatus:
+          $ref: '#/components/schemas/TicketStatus'
+
+    Booking:
+      type: object
+      required:
+        [id, pnr, status, scheduleId, journeyDate, passengers, seatClaims, totalFare, expiresAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        pnr:
+          $ref: '#/components/schemas/Pnr'
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        scheduleId:
+          type: string
+          format: uuid
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        journeyDate:
+          $ref: '#/components/schemas/JourneyDate'
+        passengers:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookingPassenger'
+        seatClaims:
+          type: array
+          items:
+            $ref: '#/components/schemas/SeatClaim'
+        totalFare:
+          $ref: '#/components/schemas/FareBreakdown'
+        expiresAt:
+          type: string
+          format: date-time
+          description: |
+            Hold expiry. Seats are released at this instant if the booking is
+            still `PENDING`. Set from the **database clock**, never an
+            application clock (RC-12). Cannot be extended once payment is
+            submitted (INV-B05).
+        confirmedAt:
+          type: string
+          format: date-time
+          nullable: true
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CancelBookingRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+        acknowledgeFareRules:
+          type: boolean
+          description: Must be `true` to confirm a partial or zero refund
+
+    CancellationQuote:
+      type: object
+      description: |
+        Presented before cancellation. The quoted `refundAmount` is exactly
+        what will be refunded (BR-25).
+      required: [refundAmount, currency, cancellableUntil, refundable]
+      properties:
+        refundable:
+          type: boolean
+        refundAmount:
+          type: integer
+          format: int64
+        cancellationFee:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        fareRuleCode:
+          type: string
+          nullable: true
+          description: The rule that produced this outcome
+        policy:
+          type: string
+          enum: [FULL, PARTIAL, NON_REFUNDABLE]
+        cancellableUntil:
+          type: string
+          format: date-time
+        refundMethod:
+          type: string
+          description: Always the original payment method (BR-26)
+          example: Original payment method
+        estimatedSettlementDays:
+          type: integer
+          example: 7
+
+    RescheduleRequest:
+      type: object
+      required: [newScheduleId, newJourneyDate]
+      properties:
+        newScheduleId:
+          type: string
+          format: uuid
+        newJourneyDate:
+          $ref: '#/components/schemas/JourneyDate'
+        seats:
+          type: array
+          description: Optional new seat selections; otherwise auto-assigned
+          items:
+            $ref: '#/components/schemas/SeatSelection'
+        acceptFareDifference:
+          type: boolean
+          description: Must be `true` when the new fare is higher
+
+    BookingEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Booking'
+
+    BookingListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Booking'
+
+    CancellationQuoteEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/CancellationQuote'
+
+    # ---------------------------------------------------------------------------
+    # Ticket
+    # ---------------------------------------------------------------------------
+    Ticket:
+      type: object
+      required: [pnr, status, journey, passengers, seatClaims, qr]
+      properties:
+        pnr:
+          $ref: '#/components/schemas/Pnr'
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        issuedAt:
+          type: string
+          format: date-time
+        journey:
+          $ref: '#/components/schemas/Schedule'
+        passengers:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookingPassenger'
+        seatClaims:
+          type: array
+          items:
+            $ref: '#/components/schemas/SeatClaim'
+        qr:
+          type: object
+          description: |
+            Signed, expiring payload. Verifiable offline; tampering causes
+            validation failure (BR-29, NFR-17).
+          required: [payload, signature, expiresAt]
+          properties:
+            payload:
+              type: string
+              description: Base64url-encoded claim set
+            signature:
+              type: string
+              description: Asymmetric signature over `payload`
+            algorithm:
+              type: string
+              example: EdDSA
+            expiresAt:
+              type: string
+              format: date-time
+        walletPassId:
+          type: string
+          nullable: true
+
+    WalletPass:
+      type: object
+      required: [platform, passData]
+      properties:
+        platform:
+          type: string
+          enum: [apple, google]
+        passData:
+          type: object
+          description: Platform-specific pass template, passed through
+
+    TicketEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Ticket'
+
+    WalletPassEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/WalletPass'
+
+    # ---------------------------------------------------------------------------
+    # Payment
+    # ---------------------------------------------------------------------------
+    InitiatePaymentRequest:
+      type: object
+      required: [method]
+      properties:
+        method:
+          type: string
+          enum: [CARD, WALLET, UPI, NET_BANKING, CORPORATE_ACCOUNT]
+        paymentMethodToken:
+          type: string
+          description: |
+            Token from the client-side fields SDK. **Raw card data must never
+            reach this API** (NFR-13).
+        returnUrl:
+          type: string
+          format: uri
+          description: Redirect target for redirect-based methods
+
+    PaymentSession:
+      type: object
+      description: |
+        `status` will normally be `INITIATED`. It becomes `CAPTURED` only when
+        the gateway webhook is processed — never because of this response
+        (BR-19).
+      required: [paymentId, pnr, status, amount, currency]
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        pnr:
+          $ref: '#/components/schemas/Pnr'
+        attempt:
+          type: integer
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        amount:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        redirectUrl:
+          type: string
+          format: uri
+          nullable: true
+          description: Present for redirect-based methods
+        expiresAt:
+          type: string
+          format: date-time
+          description: Mirrors the booking hold expiry
+
+    Payment:
+      type: object
+      required: [id, pnr, attempt, amount, currency, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        pnr:
+          $ref: '#/components/schemas/Pnr'
+        attempt:
+          type: integer
+        amount:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        method:
+          type: string
+          nullable: true
+        gateway:
+          type: string
+        gatewayRef:
+          type: string
+          nullable: true
+        authorizedAt:
+          type: string
+          format: date-time
+          nullable: true
+        capturedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    PaymentWebhookRequest:
+      type: object
+      description: |
+        Gateway-agnostic envelope. The concrete shape is adapter-specific
+        (ADR-008); only `eventId`, `type`, `status`, and `paymentReference`
+        are relied upon by the domain.
+      required: [eventId, type, status, paymentReference]
+      properties:
+        eventId:
+          type: string
+          description: Unique per gateway event — dedupe key (RC-08)
+        type:
+          type: string
+          enum: [payment.authorized, payment.captured, payment.failed, refund.settled]
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        paymentReference:
+          type: string
+          description: 'gateway_ref or idempotency_key of the target payment'
+        amount:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+
+    WebhookAck:
+      type: object
+      required: [received]
+      properties:
+        received:
+          type: boolean
+          description: Always `true`, including for duplicates
+        applied:
+          type: boolean
+          description: 'false when the event was a duplicate or out of order'
+
+    PaymentSessionEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PaymentSession'
+
+    PaymentListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Payment'
+
+    WebhookAckEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/WebhookAck'
+
+    # ---------------------------------------------------------------------------
+    # Refund
+    # ---------------------------------------------------------------------------
+    Refund:
+      type: object
+      description: |
+        Status uses `PaymentStatus`: `INITIATED` → `REFUNDED` (settled) or
+        `FAILED`. Settlement takes 5–7 business days (BR-26).
+      required: [id, pnr, amount, currency, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        pnr:
+          $ref: '#/components/schemas/Pnr'
+        paymentId:
+          type: string
+          format: uuid
+        amount:
+          type: integer
+          format: int64
+          description: Never exceeds the captured amount (INV-M02)
+        currency:
+          type: string
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        reason:
+          type: string
+          nullable: true
+        initiatedBy:
+          type: string
+          format: uuid
+          nullable: true
+          description: Passenger for self-service, operator for support-initiated
+        createdAt:
+          type: string
+          format: date-time
+        settledAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    RefundEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Refund'
+
+    RefundListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Refund'

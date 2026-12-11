@@ -1,0 +1,15 @@
+{
+  "name": "module-56-rail",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Railway Ticket Booking System — pnpm monorepo (ADR-010)",
+  "packageManager": "pnpm@9.0.0",
+  "scripts": {
+    "build": "pnpm --filter @rail/api build",
+    "test": "pnpm --filter @rail/api test",
+    "test:unit": "pnpm --filter @rail/api test:unit",
+    "test:integration": "pnpm --filter @rail/api test:integration",
+    "migrate": "pnpm --filter @rail/api migrate",
+    "generate": "pnpm --filter @rail/api generate"
+  }
+}
