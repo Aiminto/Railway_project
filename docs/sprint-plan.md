@@ -1,498 +1,527 @@
-# Sprint Plan — Railway Ticket Booking System
+# Sprint Plan — Railway Ticket Booking System (MVP)
 
 | Field | Value |
 |---|---|
-| **Sources** | `backend-roadmap.md` (7 phases, 63 tasks) · `frontend-roadmap.md` (F0–F6, 35 tasks) · +2 plan-level tasks (release hardening, FE regression pass) |
-| **Scope** | 100 tasks across 12 sprints · 537 story points |
-| **Companions** | `security-review.md` (mitigations folded into the owning task) |
+| **Status** | Draft v1.0 — proposed |
 | **Date** | 2026-12-11 |
+| **Sources** | `docs/product-backlog.md` v1.0 (9 epics · 30 stories · 78 tasks · **349 SP**) · `docs/milestones.md` v1.0 · `docs/use-cases.md` v1.0 |
+| **Shape** | **9 delivery sprints × 2 weeks (S1–S9, weeks 1–18) + 1 buffer sprint (S10, weeks 19–20)** |
+| **Team** | **Solo developer**, full-time |
+| **Supersedes** | The previous 12-sprint / 537 SP team plan — retired with the reduced MVP (`mvp-scope.md` §5): it planned refunds, reschedule, partitioning, and a 3-person team that no longer exists |
 
-**Legend:** `BE-*` backend task · `FE-*` frontend task · `P0/P1/P2` priority · `ADR-*` decision record · `BR-*` business rule · `INV-*` invariant · `V*` verification case from `concurrency.md` §10
+**Legend:** `US-*` user story · `X.n.m` task/subtask ID from `product-backlog.md` · `UC-*` use case · `G*` milestone gate from `milestones.md` §10
 
 ---
 
 ## 1. Planning basis
 
-### 1.1 Capacity assumptions
+### 1.1 Capacity (solo developer)
 
-| Track | Engineers | SP / engineer / sprint | SP / sprint |
-|---|---|---|---|
-| Backend | 2 | 18 | **36** |
-| Frontend (S1–S4) | 1 | 18 | **18** |
-| Frontend (S5–S12) | 2 | 18 | **36** |
+| Measure | Value |
+|---|---|
+| Sprint length | 2 weeks |
+| Sustainable rate | **18–20 SP/week** → **36–40 SP/sprint** |
+| Planned total | **341 SP scheduled** + **8 SP gated** = **349 SP** |
+| Average sprint load | 37.9 SP (band: 32–43) |
+| Buffer | S10 (2 weeks) — contingency only, **never pre-loaded with scope** |
 
-> **Why a second frontend engineer at S5.** F2 (seat map) and F3 (checkout) overlap and are both frontend-heavy; F5 and F6 then overlap in turn. Without the second hire, FE runs to S16 and **becomes the critical path**.
+> **Calibration caveat.** The retired team plan assumed 18 SP/engineer/*sprint*. This plan runs ~2× that per sprint because (a) it is one person on one thread of work, and (b) SP here roll up from 1–3 SP subtasks (`product-backlog.md` §1.3) on a different decomposition than the old backend/frontend split. **Fallback trigger:** if two consecutive sprints deliver < 30 SP, re-baseline to **12 sprints / 24 weeks** and notify the stakeholder — do not silently absorb slippage (risk `CAP-01`).
 
-### 1.2 Priority definitions
+### 1.2 Priority → MoSCoW
 
-| Pri | Meaning | Rule |
+| Mark | Backlog priority | Rule |
 |---|---|---|
-| **P0** | Critical path, or a correctness/security guarantee | No workaround. Cannot be descoped or deferred |
-| **P1** | Important; quality, safety, or operator enablement | Has a workaround; may slip one sprint |
-| **P2** | Gated, polish, or post-launch | **Do not build until its trigger fires** — building early is waste |
+| 🔴 **Must Have** | P0 | Launch-blocking. Correctness, security, money path. **Cannot be descoped, deferred, or carried without re-planning the sprint.** |
+| 🟡 **Should Have** | P1 | Quality/operability. Has a workaround; may slip one sprint. First thing cut under pressure. |
+| ⚪ **Nice To Have** | P2 (gated) | **Do not start until the trigger fires.** Not scheduled — listed only so nobody builds it early. |
+
+**Drop order under pressure:** Nice → Should → *never* Must. A sprint that cannot fit its Must Haves is **re-planned at the sprint boundary**, not crashed.
+
+**Provisional marker — `⏳` (none in use as of 2026-12-12).** Work whose shape or existence depends on an unresolved open decision is **provisional by default**: it may be scheduled for capacity, but **must not start** until the decision is recorded in `prd.md` §8. Provisional items are listed in §7. **§7 is currently empty** — Q1 resolved toward operator tooling and Q6 at its default of 9, both on 2026-12-12.
 
 ### 1.3 Definition of Done — tiers
 
-**Task DoD** appears inline in every task table. Each item is a *binary, checkable* outcome — a test that passes, a metric that is asserted, a constraint proven to exist. "Done" means merged to `main` with CI green.
+**Item DoD** is inline in `product-backlog.md` (binary and checkable). Above it:
 
-**Sprint DoD** (applies to every sprint, on top of task DoD):
+**Sprint DoD (every sprint):**
+1. All 🔴 Must Have stories for the sprint merged to `main`; a slipped Must Have **blocks sprint close** and is re-planned before anything new is pulled.
+2. CI green on `main`: lint · typecheck · unit · integration · **spec-drift** · guard-coverage.
+3. Spec regenerated and diffed; generated client compiles (ADR-007).
+4. `uq_active_seat_claim` proof test (`23505`) and the concurrency suite still green — **this never regresses in any sprint**.
+5. Every applicable `use-cases.md` acceptance criterion for stories completed this sprint is green as an automated test.
+6. Sprint report: committed vs delivered SP, carry-over **with a reason**, updated dependency board.
+7. No new P0/P1 security finding left unowned (`security-review.md`).
 
-1. All `P0` tasks for the sprint are merged; a slipped `P0` blocks sprint close and is re-planned before anything new is pulled.
-2. CI green on `main`: lint, typecheck, unit, integration, spec-drift, layering gate.
-3. Spec regenerated and diffed; `packages/contracts` client regenerated and compiling (ADR-007).
-4. No new `P0`/`P1` finding from `security-review.md` left unowned.
-5. `uq_active_seat_claim` integrity suite (V1–V5) still green — **this never regresses in any sprint**.
-6. Sprint report: committed vs. delivered SP, carry-over with a reason, updated dependency board.
+**Release DoD (once — S9/S10):** `milestones.md` G6 + `product-backlog.md` §7.
 
-**Release DoD** (once, before production):
+### 1.4 Definition of Ready (entry gate)
 
-- All `P0` tasks across S1–S10 done; `P1` either done or explicitly accepted with a dated follow-up.
-- `V1`–`V14` green against **real PgBouncer**, not a direct PG connection (`concurrency.md` V13).
-- Load test: `booking_tx p99 < 50 ms`, `deadlocks_total = 0`, `pool_waiting = 0` sustained.
-- `INV-S01`–`INV-S06`, `INV-M01`–`INV-M04`, `INV-G01`–`INV-G05` each traced to a passing test.
-- Threat-model items `P0` and `P1` closed with evidence links.
-- Runbook, dashboards (`concurrency.md` §9.1), and alerts deployed.
+- Dependencies in §4 are merged.
+- Endpoint/DTO shape exists in `api/openapi.yaml` (or the story *is* the one that creates it).
+- External gates: **all cleared 2026-12-12** — **Q1 ✅** operator tooling (S3 fixture cleared) · **Q3 ✅ Stripe** and **Q4 ✅ Resend** (S6 gate cleared) · **EP9 backlog expansion ✅** (closed early, 2026-12-11).
+- **No story in this plan is provisional.** Every decision that gated work is recorded in `prd.md` §8 — Q1, Q2, Q3, Q4, Q6, Q8, Q9 resolved at their defaults; **Q5/Q7 remain open only as stack divergence (A)**, which gates scaffold task A1.1 and no sprint here.
+- Not ready → **split the story, don't start it.**
 
-### 1.4 Definition of Ready (entry gate for a task)
+### 1.5 Solo working agreements
 
-- Dependencies in the table are merged.
-- Endpoint/DTO shape exists in `api/openapi.yaml` (or the task *is* the one that creates it).
-- External gate (§6) is resolved or the task explicitly ships against a mock.
-- Acceptable "not ready" outcome: **split the task**, do not start it.
+- **WIP limit: 1 Must-Have story in progress + 1 in review.** No parallel lanes — "parallel" in the backlog means interleaved, which costs throughput.
+- Frontend and backend work stays **inside the same story** (no FE/BE handoff to yourself); finish a story end-to-end before starting the next.
+- Fridays (or the last half-day of each sprint): CI hygiene, spec diff, carry-over triage, backlog refinement for the next sprint.
+- **Schedule reserve is not scope:** the plan runs ~1 week ahead of `milestones.md` from S1 — that week stays as reserve (§5).
 
 ---
 
 ## 2. Sprint overview
 
-| Sprint | Window | Focus | BE SP | FE SP | Exit gate |
-|---|---|---|---|---|---|
-| **S1** | W1–2 | Foundation + app shell | 35 | 16 | Migration applies clean on PG16; `INV-S01` exists as a DB object; spec pipeline red on drift |
-| **S2** | W3–4 | Security baseline + token plumbing | 31 | 18 | Refresh-reuse revokes a session family; generated client compiles into `packages/contracts` |
-| **S3** | W5–6 | Authentication complete | 34 | 16 | Cross-role → `403`; session invalidated on password change; role matrix table test green |
-| **S4** | W7–8 | Search (parallel lane) | 34 | 16 | TTFB ≤ 500 ms p95 warm; identical results with Redis up/flushed/down |
-| **S5** | W9–10 | Booking core | 32 | 24 | **V1: 200 claims → exactly 1 winner**; cross-user PNR → `404` |
-| **S6** | W11–12 | Booking complete + payment start | 30 | 21 | V7 dual-scheduler green; V9 idempotent retry green; `deadlocks_total = 0` |
-| **S7** | W13–14 | Payment | 29 | 18 | Forged webhook → `401` + zero state change; V6 late-webhook green |
-| **S8** | W15–16 | Refunds core | 28 | 20 | V8 `Σ refunds ≤ captured` under retry storm; double-refund impossible |
-| **S9** | W17–18 | Operator refunds + reschedule | 24 | 8 | Above-cap refund demands step-up + second approver; BR-14 reschedule property green |
-| **S10** | W19–20 | Admin console + tuning | 27 | 32 | Export audit + CSV neutralisation; rate-limit numbers from load test landed |
-| **S11** | W21–22 | Reports, replica, counters *(gated)* | 13 | 10 | Trigger metric recovers; V1–V14 still green |
-| **S12** | W23–24 | Partitioning, split, hardening *(gated)* | 21 | — | PG16 partition index verified; correctness suite green on every lever |
-| | | **Total** | **338** | **199** | **537** |
-
-**Critical path:** `BE-1.1 → 1.3 → 1.7 → 2.2 → 4.1 → 4.2 → 5.1 → 5.4 → 6.1 → 6.3`
-
-**Parallel lanes:** BE Phase 3 (Search, S4) runs alongside BE Phase 2 (S2–S3). FE F2 runs alongside FE F1.
-
----
-
-## 3. Sprint detail
-
-### Sprint 1 — Foundation · app shell (W1–2)
-
-**Goal:** an API skeleton where every later phase is *configuration and handlers*, and a web shell that renders the contract's error model.
-
-**Exit gate:** migration applies clean on PG16 · generated client pipeline red on drift · app shell renders every standard error code.
-
-#### Backend — 35 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-1.1 | Monorepo + CI + layering lint | 8 | P0 | — | `pnpm build` produces `apps/api`, `apps/web`, `packages/contracts` from a clean clone · CI runs lint/typecheck/unit/spec-drift on every PR · a deliberately committed `domain → nestjs` import **fails** `import/no-restricted-paths` (link the CI run as evidence) · Node + pnpm pinned via `packageManager` and `.nvmrc` |
-| BE-1.2 | Module skeleton (8 modules, port/adapter) | 3 | P0 | BE-1.1 | `booking · inventory · payment · search · ticketing · notification · identity · admin` registered in `app.module.ts` · each has `domain/application/infrastructure/interface` and a `ports.ts` · architecture test asserts no cross-module `infrastructure` import · app boots with no DB attached |
-| BE-1.3 | Full schema migration (`database-design.md` §3) | 8 | P0 | BE-1.1 | `migrate:deploy` applies clean to an **empty** PG16 DB and is a no-op on re-run · all 14 tables + enums present · `uq_active_seat_claim`, `fk_seat_claims_seat_map`, `trg_seat_claim_sellable`, `trg_inventory_capacity`, `trg_refund_ceiling` all exist, asserted by a test · a test inserts two `ACTIVE` claims for one seat and asserts `23505` |
-| BE-1.4 | DB roles + session timeouts | 3 | P0 | BE-1.3 | connecting as `app_role`: `DELETE FROM seat_claims` denied, `UPDATE audit_logs` denied · role defaults `statement_timeout=5s`, `lock_timeout=2s`, `idle_in_transaction_session_timeout=5s` · **verified through PgBouncer**, not a direct connection |
-| BE-1.5 | HTTP conventions: envelopes, correlation, pagination | 5 | P0 | BE-1.1 | every success body matches `Envelope { data, meta }` · `X-Correlation-Id` generated when absent, echoed when present, present on errors · `limit>100` clamped to 100, `page<1` → 400 · invalid body → `400 VALIDATION_FAILED` with `details[]{field,issue}` · contract test against `packages/contracts` passes |
-| BE-1.6 | SQLSTATE → contract error mapper | 3 | P0 | BE-1.5 | table-driven map covers every SQLSTATE in `concurrency.md` §6.2 · responses contain **no** stack trace, SQLSTATE, SQL text, or internal message (snapshot test) · `23505` on the seat index → `409 SEAT_UNAVAILABLE` · unmapped code → `503` with correlation ID |
-| BE-1.7 | OpenAPI pipeline + generated client (ADR-007) | 5 | P0 | BE-1.5, BE-1.6 | `gen-openapi` emits the spec from DTO decorators · `check-spec-drift` exits non-zero on any diff vs `api/openapi.yaml` · `gen-client` emits `packages/contracts/generated/*` that typechecks · all three run in `ci.yml` · a DTO change without a spec diff **fails CI** |
-
-#### Frontend — 16 / 18 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F0.1 | App shell + route groups | 3 | P0 | — | root layout with providers/header/nav/footer/global error boundary · `(marketing)/(auth)/(app)/(admin)` render correct chrome · **no role leakage** — logged-out user sees no admin nav item (test) · `not-found.tsx` + `error.tsx` render the standard error envelope |
-| FE-F0.2 | Error envelope system | 5 | P0 | — | one `ApiError` type parsed from `{error:{code,message,details[]}}` · `ApiErrorView` maps `code` → copy + action (`SEAT_UNAVAILABLE` → refresh map, `RATE_LIMITED` → countdown) · `details[]` rendered as field errors · component test per mapped code · **no code path renders raw `message` or HTTP internals** |
-| FE-F0.3 | State foundations | 3 | P0 | — | React Query: `retry:false` for 4xx, `staleTime` aligned to API TTLs · `nuqs` wired so filters + pagination live in the URL · auth context shell (user/role/mfaRequired, **no refresh token**) · no Redux — theme/toast contexts only · test: back/forward restores search filters |
-| FE-F0.6 | Generic UI states | 5 | P1 | FE-F0.1 | `Spinner · Skeleton · EmptyState · Pagination · ToastProvider · MfaChallengeDialog` · `Pagination` reads `X-Total-Count` · keyboard operable with visible focus · `MfaChallengeDialog` consumable standalone by F1/F6 · component tests + axe clean |
-
----
-
-### Sprint 2 — Security baseline · token plumbing (W3–4)
-
-**Goal:** observability and hardening landed before a single credential is handled; refresh rotation shipped so F1 can integrate.
-
-**Exit gate:** refresh-reuse revokes the whole family · no secret literal in repo · generated client compiles into `packages/contracts`.
-
-#### Backend — 31 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-1.8 | Observability baseline | 3 | P1 | BE-1.5 | structured JSON logs; test asserts token/PNR/email are **redacted** · `/metrics` binds only to the internal listener (asserted not reachable on the public port) · `/health/live` 200 without DB, `/health/ready` 503 without DB and 200 with · one correlation ID traces a request end-to-end in the logs |
-| BE-1.9 | Security baseline | 5 | P0 | BE-1.1 | secret scanner in CI with zero findings · CSP, HSTS, `Referrer-Policy` present (response test) · CORS rejects an origin outside the allowlist · boot **fails fast** with a clear message on a missing required env var |
-| BE-1.10 | Outbox relay command (ADR-005) | 5 | P0 | BE-1.3 | relay drains `ix_outbox_pending` with `FOR UPDATE SKIP LOCKED` · **two concurrent relays process zero rows twice** (asserted) · failed processing retries with backoff, `processed_at` set once · restart mid-batch leaves the remainder for the next run · `outbox_backlog` metric exported |
-| BE-2.1 | Registration + OTP | 5 | P0 | BE-1.5 | `POST /auth/register` creates the user and sends an OTP; verify sets `email_verified_at` · duplicate identity → `409` with **no enumeration signal** · OTP attempt cap enforced → typed error after N tries · integration test against a mocked notification port |
-| BE-2.2 | Login + tokens (ADR-006) | 8 | P0 | BE-1.9, BE-1.6 | argon2id verify · wrong password and unknown user return **identical** response body and timing (asserted) · access token 10-min TTL · refresh set as `__Host-` cookie with `Secure; HttpOnly; SameSite=Strict` (attribute test) · login response body **never** contains a refresh token |
-| BE-2.3 | Refresh rotation + reuse detection | 5 | P0 | BE-2.2 | each refresh marks the old token `replaced_by` and issues a new one · presenting a replaced token revokes the **entire session family** → 401 · test: replay old refresh → forced logout, then any family token → 401 · a security event is emitted on reuse |
-
-#### Frontend — 18 / 18 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F0.4 | Generated-client adapter | 8 | P0 | BE-1.7 | client instantiated once from `packages/contracts` with **zero hand-written fetch wrappers** (lint-enforced) · attaches `Authorization` when held, generates + sends `X-Correlation-Id` · reuses one `Idempotency-Key` across retries of a single logical action · parses the envelope into typed `ApiError` · **compile fails on contract drift** — proven with a deliberate DTO change |
-| FE-F0.5 | Response middleware | 5 | P0 | FE-F0.4 | `401` → silent refresh via `/auth/refresh` with **one shared in-flight promise**, then replay · `429` → `RATE_LIMITED` with `Retry-After` countdown, **no auto-retry** · `503` → honour `Retry-After`, bounded retry **only** when an `Idempotency-Key` was sent · never retry `409`-derived codes · test: 5 concurrent 401s trigger exactly **one** refresh call |
-| FE-F1.2 | Session bootstrap + silent refresh | 5 | P0 | FE-F0.4, BE-2.3 | one `me` query at layout level, `staleTime` = 10 min · silent refresh on first `401` · `401` after refresh → hard logout with an explanatory toast (rotation-reuse, A2) · `?next=` deep-link preserved, no open redirects · test: token expiry mid-session re-auths without losing the page |
-
----
-
-### Sprint 3 — Authentication complete (W5–6)
-
-**Goal:** every later endpoint is guarded by a tested, revocable identity layer.
-
-**Exit gate:** cross-role → `403` · session invalidated on password change · role-matrix table test green · security-event stream emitting.
-
-#### Backend — 34 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-2.4 | Logout + revocation | 3 | P1 | BE-2.3 | `POST /auth/logout` revokes the presented session · password change/reset revokes **all** sessions for that user · test: a token used after logout → 401 |
-| BE-2.5 | Guard chain | 5 | P0 | BE-2.2 | `JwtAuthGuard → RolesGuard → ResourceOwnershipGuard`, **deny-by-default** · CI enumerates controllers and **fails on any unguarded non-public route** · public routes (`login`, `register`, `search`, `stations`, `webhook`) explicitly allowlisted |
-| BE-2.6 | RBAC role matrix | 3 | P0 | BE-2.5 | the matrix from `api-contract.md` §4 encoded as a **table-driven test: every route × role → expected status** · `users_role_mfa_chk` constraint present and tested · cross-role request → `403 FORBIDDEN` |
-| BE-2.7 | MFA + step-up | 8 | P0 | BE-2.6 | TOTP enrolment returns a QR; valid code required for `OPERATOR`/`ADMIN` login (BR-33) · step-up demanded for refunds, role changes, fare/inventory edits, exports — asserted **per endpoint** · missing/invalid step-up → `403` with a code the client maps to an MFA prompt · wrong code → uniform error, no oracle |
-| BE-2.8 | Profile + saved passengers | 5 | P1 | BE-2.5 | `GET/PATCH /users/me` + CRUD on saved passengers · patch DTO **allowlist** rejects `role`, `mfa_enabled`, `email_verified_at` → 400 · user A cannot read user B's passenger → 404 |
-| BE-2.9 | Auth hardening | 5 | P0 | BE-2.2 | per-IP **and** per-account token buckets → `429` + `Retry-After` · OTP attempt cap per account · login/register responses **uniform** for existing vs non-existing accounts · default limits shipped as config now, **not** deferred to the load test |
-| BE-2.10 | Audit writer | 5 | P1 | BE-2.7 | every admin mutation writes an `audit_logs` row with redacted `before`/`after` · `GET /admin/audit-log` requires step-up + `OPERATOR`/`ADMIN` · **no endpoint can update or delete an audit row** · security-event stream emits failed logins and lockouts |
-
-#### Frontend — 16 / 18 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F1.1 | Register + login pages | 8 | P0 | BE-2.1, BE-2.2 | `/register` two-step (details → OTP) with resend cooldown and attempt-cap feedback · `/login` with MFA challenge for `OPERATOR`/`ADMIN` · field errors re-seated from `details[]` · uniform "if the account exists…" copy — **no enumeration** · Playwright: register → login → authenticated home |
-| FE-F1.3 | Profile + saved passengers | 5 | P1 | BE-2.8 | `/account` GET/PATCH profile and **never sends `role`** · `/account/saved-passengers` list/add/remove · mutations invalidate `me` + relevant caches · test: server rejects a `role` field with 400 and the UI surfaces it as a field error |
-| FE-F1.5 | Notification preferences | 3 | P2 | BE-2.8 | `/account/notifications` per-channel prefs (EMAIL/SMS/PUSH) · allowlisted DTO only · unsaved-changes guard · test: save → refetch reflects the change |
-
----
-
-### Sprint 4 — Search (parallel lane) (W7–8)
-
-**Goal:** the read path — public, cacheable, never on a transactional path (ADR-011).
-
-**Exit gate:** TTFB ≤ 500 ms p95 with warm cache · identical results with Redis up/flushed/down (`INV-S06`) · no write path from search to any table.
-
-#### Backend — 34 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-3.1 | Schedule module + timetable ACL | 8 | P0 | BE-1.3 | upstream DTOs mapped inside `infrastructure/upstream/`; a test asserts **no upstream type appears in `domain/` or `interface/`** · `schedules`, `seat_maps`, `inventory` populated from fixtures · re-sync is idempotent (same payload → no duplicates) |
-| BE-3.2 | Admin data endpoints | 5 | P1 | BE-2.7 | `POST/PATCH /admin/trains`, `PUT /admin/inventory/{scheduleId}` · version guard: stale `version` → **409 with no write** · MFA step-up + audit row on every write · `trg_inventory_capacity` rejects `available < 0` |
-| BE-3.3 | Search | 5 | P0 | BE-3.1 | `POST /search` returns ranked results with a server-computed fare breakdown · bounds enforced: date > 60 days → 400, flex > ±3 → 400, unknown station → 400 · p95 < 500 ms with warm cache (load-test evidence attached) |
-| BE-3.4 | Availability + seat map | 5 | P0 | BE-3.1 | `GET /trains/{scheduleId}/availability` returns per-class `available`, **never negative** · `GET /trains/{scheduleId}` returns the seat map with `AVAILABLE`/`UNSELLABLE` states · `GET /routes/suggest` returns ranked suggestions · unknown schedule → 404 |
-| BE-3.5 | Read-through cache (ADR-011) | 5 | P1 | BE-3.4 | `avail:*` TTL 15 s, `search:*` TTL 60 s, **hashed keys** · miss falls through to Postgres · **Redis stopped → identical responses from Postgres** (`INV-S06`) · no client-invented key variants |
-| BE-3.6 | Availability query | 3 | P1 | BE-3.4 | uses `inventory_availability` view / `ix_seat_claims_active_class` · query-plan test: index used, **no seq scan** on `seat_claims` at 1 M rows · `available` counts `ACTIVE` claims only |
-| BE-3.7 | Public rate limits | 3 | P1 | BE-1.9 | per-IP token bucket on search + typeahead · negative cache with short TTL for unknown stations · `429` carries `Retry-After` and `X-RateLimit-*` |
-
-#### Frontend — 16 / 18 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F1.4 | Security page | 8 | P1 | BE-2.4, BE-2.7 | `/account/security`: password change (revokes sessions), MFA enrol + QR, active session list · password change forces re-login everywhere · recovery path shown after MFA setup · component tests for `MfaSetup` and `SessionList` |
-| FE-F2.1 | Search form + typeahead | 5 | P0 | BE-3.3 | origin/destination typeahead debounced and vocabulary-constrained · date picker with ±flex, passengers, class · **all inputs serialize to URL params** (shareable, back-button correct) · on typeahead `429` → degrade to Enter-to-search · test: pasting a shared URL reproduces identical results |
-| FE-F2.5 | Rate-limit + cache discipline | 3 | P1 | FE-F0.5, BE-3.7 | typeahead on a separate, gentler budget · `429` → graceful Enter-to-search fallback, **no error wall** · cache keys mirror the server (`search:{sha}`), no client-only variants · `X-RateLimit-*` respected |
-
----
-
-### Sprint 5 — Booking core (W9–10)
-
-**Goal:** the correctness-critical path — zero double bookings, lock-free inserts (ADR-003/004).
-
-**Exit gate:** **V1 — 200 concurrent claims of one seat → exactly 1 success, 199 × `23505`** · cross-user PNR access → `404` · `deadlocks_total = 0`.
-
-*Second frontend engineer joins this sprint.*
-
-#### Backend — 32 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-4.1 | Canonical booking transaction | 8 | P0 | BE-1.3, BE-1.6 | exactly three inserts `bookings → seat_claims → outbox` in one tx, matching `database-design.md` §7.3 · `SET LOCAL statement_timeout='2s'`, `lock_timeout='500ms'` · **no network I/O in the tx** (lint/arch test) · `23505` → rollback → `409 SEAT_UNAVAILABLE` · no `UPDATE inventory` anywhere on this path (arch test) |
-| BE-4.2 | `POST /bookings` | 5 | P0 | BE-4.1, BE-2.5 | `Idempotency-Key` **required**, 16–128 chars, missing → 400 · same key + same body → replayed original response with the **same PNR** · same key + different body → `409 IDEMPOTENCY_KEY_REUSED` · PNR from CSPRNG, unique under retry · fare computed server-side; a client-supplied price is ignored |
-| BE-4.3 | Booking read endpoints | 3 | P0 | BE-4.2 | `GET /bookings/{pnr}`, `GET /bookings` with the ownership predicate **in SQL** · non-owner → **404, never 403** (Z1) — asserted as a test · operator may read any booking per the role matrix |
-| BE-4.4 | Expiry scheduler | 8 | P0 | BE-4.1 | `scheduler` command takes `pg_advisory_xact_lock` → single flight · `FOR UPDATE SKIP LOCKED`, batch 500, **DB clock** · **V7**: two scheduler instances → each booking expired exactly once · expired → claim `RELEASED` + outbox `BookingExpired` · **V10**: `expires_at` from `now()`, immune to app clock skew |
-| BE-4.5 | Soft holds | 3 | P1 | BE-4.2 | Redis `hold:{schedule}:{date}:{seat}` written **after COMMIT only** · key is ownership-scoped — another user cannot release it · test: crash before commit → no hold; Redis flush → correctness unaffected (`INV-S06`) |
-| BE-4.7 | Abuse ceilings | 5 | P0 | BE-4.2 | max concurrent `PENDING` per user enforced as a **pre-check, never a lock** · verified-contact gate on book · exceeding → typed `409`/`429` the client renders as "you have N active holds" · test: 20 concurrent `PENDING` attempts → capped at the limit |
-
-#### Frontend — 24 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F2.2 | SSR results page | 8 | P0 | BE-3.3 | `/search` server-renders within **TTFB ≤ 500 ms**, measured and logged · **no client-side waterfalls** — parallel prefetch on route entry · `ResultCard` ranked with server fare only · perf budget script runs in CI |
-| FE-F2.3 | Availability hint | 3 | P1 | BE-3.4 | `AvailabilityBadge` with `staleTime: 15_000`, auto-revalidate on focus/interval · labelled as a hint — **"N left", never "N seats"** (BR-17) · **never gates the booking button** on a client-side count (asserted) · test: stale value still permits booking; the server `409` wins |
-| FE-F2.4 | Seat map | 8 | P0 | BE-3.4 | carriage grid with `AVAILABLE · HELD · SELECTED · SOLD · UNSELLABLE` · keyboard-operable: `role="grid"`, per-seat `aria-label` ("Coach A, seat 12, available") · click-to-select; disabled seats non-interactive · interaction ≤ 100 ms per input (measured) · component test + axe clean |
-| FE-F3.1 | Checkout review page | 5 | P0 | FE-F2.4, BE-4.2 | `/checkout/[pnr]`: passengers, server-computed `FareBreakdown`, terms · **client displays price, never calculates it** (no arithmetic on fare in client code — asserted) · `422 FARE_RULE_VIOLATION` shows the rule name from `details[]` · test: displayed total equals the server response exactly |
-
----
-
-### Sprint 6 — Booking complete · payment start (W11–12)
-
-**Goal:** cancel frees seats, idempotency is proven, and the payment port exists so only the adapter waits on OQ-1.
-
-**Exit gate:** V7 dual-scheduler green · V9 idempotent retry green · V11 reschedule property green · `deadlocks_total = 0`.
-
-#### Backend — 30 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-4.6 | Cancel — seat half | 5 | P0 | BE-4.3 | `POST /bookings/{pnr}/cancel` → claims `RELEASED` + booking `CANCELLED` **in one tx** · illegal state → `409 ILLEGAL_TRANSITION` · `RefundDue` emitted as an outbox event, **no refund executed yet** · idempotent: repeat cancel → `200` unchanged |
-| BE-4.8 | Booking rate limits + telemetry | 3 | P1 | BE-3.7 | per-IP and per-account buckets on `POST /bookings` · `409` per-seat counter exported (`seat_conflict_total{reason}`) · **defaults shipped now**, tuning deferred to BE-7.5 |
-| BE-4.9 | Concurrency test suite | 8 | P0 | BE-4.1 … BE-4.6 | **V1–V5, V9, V11** implemented and green · **V13: the suite runs against real PgBouncer, not a direct PG connection** · `deadlocks_total = 0` asserted at the end of V2 · wired into `integration.yml` and required for merge |
-| BE-5.1 | `PaymentGateway` port + mock adapter | 8 | P0 | BE-4.1 | port defined in `domain/ports.ts`; mock adapter implements it · `Idempotency-Key = pnr:attempt`, **attempt assigned server-side** · attempt cap per booking enforced · the real adapter is a separate swappable file with **no domain import** — unblocks S6 even while OQ-1 is open |
-| BE-5.2 | Pay | 3 | P0 | BE-5.1 | `POST /bookings/{pnr}/pay` → `202 { status: PENDING }` · booking **stays `PENDING` until the webhook** (asserted) · client-reported success never changes state (BR-19) · 404 for non-owner, 409 for an expired booking |
-| BE-5.9 | Payment status lookup | 3 | P1 | BE-5.2 | `GET /payments/{pnr}` with the ownership predicate · non-owner → 404 · attempts returned newest-first |
-
-#### Frontend — 21 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F3.2 | Countdown + expiry view | 3 | P0 | BE-4.4 | `Countdown` renders the **server-provided `expiresAt`**; never derives expiry from the local clock (RC-12) · turns red < 60 s, announced politely (`aria-live`) · on expiry → `ExpiredView` with a re-search CTA · test: ±5 min clock skew does not change displayed remaining time |
-| FE-F3.3 | Passenger editor | 5 | P1 | FE-F3.1 | add travellers, fare types (CHILD/SENIOR/…), saved-passenger import · validation re-seated from `details[]` · ≤ 9 passengers enforced client-side with the **server as authority** · component tests |
-| FE-F3.4 | Idempotency guard + booking submit | 8 | P0 | BE-4.2 | key generated per checkout intent, retained, **reused verbatim on retry**, regenerated only after a *confirmed* success · `POST /bookings` → `201 { pnr, expiresAt }` · on `409 IDEMPOTENCY_KEY_REUSED` → refetch, **never silently re-submit** · `503` retried only because the key exists · test: timeout + retry → exactly one booking, same PNR |
-| FE-F3.5 | Conflict dialog | 5 | P0 | FE-F3.4 | `409 SEAT_UNAVAILABLE` → "seat taken" + auto-refresh the map · `409 CLASS_SOLD_OUT` → nearest alternatives · **no auto-retry on 409 anywhere in the client** (asserted by test) · abuse ceiling renders as "you have N active holds" with a manage-holds link · Playwright conflict path green |
-
----
-
-### Sprint 7 — Payment (W13–14)
-
-**Goal:** money moves only on verified webhook confirmation (ADR-008).
-
-**Exit gate:** forged webhook → `401` with **zero state change** · duplicate `event_id` → no-op · lost webhook → reconciliation settles · V6 green.
-
-#### Backend — 29 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-5.3 | Webhook | 8 | P0 | BE-5.1 | raw-body HMAC + timestamp + nonce, **constant-time compare** · invalid or missing signature → `401` with **zero state change** (asserted) · duplicate `event_id` → `200` + no-op (replay cache) · IP allowlist + separate rate limit · amount/currency asserted against the `payments` row, mismatch rejected · **external gate: signature scheme (OQ-1)** |
-| BE-5.4 | Confirm transaction | 5 | P0 | BE-5.3, BE-4.6 | `bookings → payments → outbox` in one tx with `FOR UPDATE` · `UPDATE … WHERE status='PENDING'` → 0 rows = already handled (RC-02) · webhook on `EXPIRED`/`CANCELLED` → reject + `RefundDue` · **V6** green: late webhook after expiry refunds, never confirms |
-| BE-5.5 | Reconciliation job | 5 | P1 | BE-5.4 | polls the gateway by `idempotency_key` for `PENDING` past TTL · confirms or expires, emitting outbox either way · `reconciliation_discrepancies_total` exported and alerted · test with a **lost webhook** → booking settles |
-| BE-5.6 | Late-capture path | 3 | P0 | BE-5.4 | webhook on a terminal booking emits `RefundDue` and executes **no direct refund** (BR-15) · test: capture after expiry → `RefundDue` in outbox, booking unchanged · no duplicate emit under webhook retry |
-| BE-5.7 | Ticketing | 5 | P1 | BE-5.4 | `GET /bookings/{pnr}/ticket` returns e-ticket + signed QR payload · only after `CONFIRMED`; `PENDING`/`CANCELLED` → `409` · signature verifiable **offline**; a tampered payload fails verification · response grants no client-side signing capability |
-| BE-5.10 | PCI posture | 3 | P0 | BE-5.2 | hosted-field/redirect only — **no PAN in request logs, DB, or outbox** (log-fixture test) · `paymentMethodToken` opaque; no card field in any DTO · SAQ-A posture documented in the runbook |
-
-#### Frontend — 18 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F4.1 | Payment page | 5 | P0 | BE-5.2 | `/checkout/[pnr]/pay` uses gateway hosted fields or a full redirect (SAQ-A) · **no card data touches our DOM** (asserted: no card input elements exist) · returns to `/checkout/[pnr]/status` · passes against a mocked gateway |
-| FE-F4.2 | Status page | 5 | P0 | BE-5.4 | `/checkout/[pnr]/status` shows `PENDING → CONFIRMED` progress steps · `202` treated as *accepted*, never *done* · **`CONFIRMED` shown only from `GET /bookings/{pnr}` / `GET /payments/{pnr}`** — never from a client callback (BR-19) · non-owner `404` renders not-found, **not a retry loop** |
-| FE-F4.3 | Polling + failure handling | 5 | P0 | FE-F4.2 | `PollingIndicator`: exponential backoff 2 s → 10 s cap, stops on terminal status or hidden page, **cancels on unmount** · `FailureCard`: `502 GATEWAY_ERROR` → retry with the **same** `Idempotency-Key` (same attempt) · declined → method change, not a blind retry · test: unmount during poll → zero further requests |
-| FE-F4.4 | Late capture + post-confirm | 3 | P1 | BE-5.6 | `LateCaptureNotice`: "payment received — refund on its way" (BR-15) · on confirm: invalidate booking + availability queries, navigate to F5 with the PNR · test: expiry mid-payment → notice shown, **no false success** |
-
----
-
-### Sprint 8 — Refunds core (W15–16)
-
-**Goal:** every money-out path is idempotent, ceiling-bounded, and audited (`INV-M02`, `INV-M03`).
-
-**Exit gate:** V8 `Σ refunds ≤ captured` under retry storm · double-refund impossible · every refund traceable to `initiated_by` + an audit row.
-
-#### Backend — 28 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-6.1 | Refund engine | 5 | P0 | BE-5.4 | `PaymentGateway.refund(idempotencyKey = pnr:cancel:seq)` · same key retried → **one** gateway call (test: 5 retries → 1 call) · `Σ refunds ≤ captured` holds (`INV-M02`) |
-| BE-6.2 | Refund-ceiling race fix | 8 | P0 | BE-6.1 | `SELECT … FROM payments FOR UPDATE` (or a per-payment advisory lock) before the refund insert · lock order `payments → refunds` documented **and asserted** · property test: N concurrent refunds → `Σ ≤ captured` · V8 green under a retry storm |
-| BE-6.3 | Passenger cancel — money half | 5 | P0 | BE-4.6, BE-6.1 | Phase 4's `RefundDue` now executes a real refund · **seat release strictly precedes the refund** (ordering asserted) · refund preview computed and returned by the quote endpoint · settlement notice emitted via outbox; 5–7 business days surfaced (`BR-26`) |
-| BE-6.7 | Fare-rule integrity | 5 | P1 | BE-3.2 | `CHECK` constraints `adjustment >= 0` and `PERCENT BETWEEN 0 AND 100` present and tested · fare engine clamps the result at ≥ 0 · admin fare writes behind MFA + audit |
-| BE-5.8 | Notifications consumer | 5 | P1 | BE-1.10 | `BookingConfirmed` consumer sends email/SMS ≤ 30 s after confirm · **idempotent: redelivered event → one message** (test ×3 redelivery) · provider failure retries with backoff; booking unaffected |
-
-#### Frontend — 20 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F5.1 | Booking history | 5 | P0 | BE-4.3 | `/bookings` server-rendered, paginated via `?page&limit` + `X-Total-Count` · URL pagination (shareable, back-button correct) · empty and error states from the envelope · test: a page-2 URL survives a hard reload |
-| FE-F5.2 | Booking detail | 5 | P0 | BE-4.3 | `/bookings/[pnr]`: status timeline, passengers, fare, payment state · `StatusBadge` distinct and **non-color-only** · `404 BOOKING_NOT_FOUND` → not-found page (the IDOR-safe response, Z1) · `409 ILLEGAL_TRANSITION` → refresh status + explain current state · component test per status |
-| FE-F5.3 | E-ticket | 5 | P1 | BE-5.7 | `/bookings/[pnr]/ticket` renders `QrTicket`, download as PDF/PNG · **no client-side signing** — signature comes from the server · only reachable in `CONFIRMED`; other states → `409` handled · test: a tampered payload fails verification in the UI |
-| FE-F6.1 | Admin shell + step-up | 5 | P0 | BE-2.5, BE-2.7 | separate `(admin)` layout with `AdminShell` + `RoleGate` · server-side role check is authoritative; the client gate is **UX only** · every sensitive action wrapped in `MfaStepUp` · `403 FORBIDDEN` → MFA/role guidance, **never a dead end** · test: logged-out and `PASSENGER` both land on the correct page |
-
----
-
-### Sprint 9 — Operator refunds · reschedule (W17–18)
-
-**Goal:** operator-initiated money-out under step-up and dual approval; reschedule as a single atomic claim swap.
-
-**Exit gate:** above-cap refund demands step-up + second approver · BR-14 reschedule property green (never 0 or 2 active claims).
-
-#### Backend — 24 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-6.4 | Operator refund | 8 | P1 | BE-6.1, BE-2.7 | `POST /admin/bookings/{pnr}/refund` requires MFA step-up · value caps enforced; **above threshold requires a second approver** · `initiated_by` immutable; audit row written · test: above-cap without step-up → 403; without the second approver → 409 |
-| BE-6.5 | Reschedule | 8 | P1 | BE-4.6, BE-6.1 | `POST /bookings/{pnr}/reschedule` releases the old claim and creates the new one **in a single transaction** · **never 0 or 2 active claims** (property test, BR-14) · server-side fare difference `max(0, new − old)`, **never a negative refund** · lock order `bookings → payments` |
-| BE-6.6 | Auto-refund on late capture | 3 | P0 | BE-5.6, BE-6.1 | executes `RefundDue` with the same idempotency discipline · test: duplicate `RefundDue` → **one** refund · booking and money state consistent afterwards |
-| BE-6.8 | Refund observability | 5 | P1 | BE-6.2 | refund velocity metric + `Σ refunds ≤ captured` alert · settlement notification emitted (`BR-26`) · **V8** (triple concurrency: webhook + cancel + expiry) green |
-
-#### Frontend — 8 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F5.4 | Cancel flow + refund preview | 8 | P0 | BE-6.3 | `/bookings/[pnr]/cancel` with `RefundPreview`: fare refunded, fee, settlement ETA (5–7 days) · all amounts **server-computed** (`BR-24…27`) · confirm requires `acknowledgeFareRules` for a partial/zero refund · idempotent with `Idempotency-Key` · **no optimistic UI** — pending spinner instead (`INV-B01`) · Playwright: the refund row appears only after the server confirms |
-
-> FE is deliberately light this sprint (**8 / 36 SP**). Spare capacity is the buffer for pulling `F6.3` / `F6.4` forward if their backend lands early — see §7 R7.
-
----
-
-### Sprint 10 — Admin console + tuning (W19–20)
-
-**Goal:** operator tools complete; the load test lands and its numbers replace the shipped rate-limit defaults.
-
-**Exit gate:** export audit + CSV formula neutralisation · rate-limit numbers from the load test landed · V1–V14 green.
-
-#### Backend — 27 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-7.2 | Admin dashboard + reports | 8 | P1 | BE-6.4 | `GET /admin/dashboard`, `/admin/bookings`, `/admin/reports/{name}/export` · **CSV formula neutralisation** (leading `'` on `=`, `+`, `-`, `@`) · MFA step-up + audit row per export · reads from the replica if present, primary otherwise |
-| BE-7.5 | Rate-limit + cache tuning | 3 | P1 | BE-4.8, load test | numbers from the load test **replace** the shipped defaults in config · `avail:*` TTL widened only where metrics justify; key-shape audit done · Redis memory alerts configured · no behaviour change without a recorded before/after metric |
-| BE-7.6 | Autovacuum / vacuum tuning | 3 | P1 | BE-4.9 | `autovacuum_vacuum_scale_factor = 0.001` on `seat_claims` (+ `threshold = 500`) · `autovacuum_vacuum_insert_scale_factor = 0.01` · dead-tuple alert at 100 k configured · **V14 soak**: index size bounded after 1 M claim/release cycles |
-| BE-7.7 | Load-shedding polish | 5 | P1 | BE-4.8 | pool admission control returns `503` + `Retry-After` **before** queueing · circuit breaker opens at threshold and fails fast with `502` · **V12 chaos**: retry storm → no connection-pool exhaustion |
-| BE-7.8 | Security hardening sweep | 8 | P2 | BE-2.10 | audit hash-chain + WORM checkpoint (Z8) · per-module DB grants — search role has **no write grant** (Z9/Z10) · egress allowlists (A10) · signed releases (A06) · every `P2` item in `security-review.md` marked resolved with an evidence link |
-
-#### Frontend — 32 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F6.2 | Admin dashboard | 8 | P1 | BE-7.2 | `/admin/dashboard`: sales, occupancy, cancellations, channel split · `DataTable` with URL-synced filters, sort, pagination · **no optimistic writes on money or capacity** · loading/empty/error states · data resolves against `BE-7.2` in the same sprint |
-| FE-F5.5 | Reschedule flow | 8 | P1 | BE-6.5 | `/bookings/[pnr]/reschedule`: new journey selection + fare-difference review · `acceptFareDifference` required when the new fare is higher · server is the arbiter; `ILLEGAL_TRANSITION` → refresh + explain · idempotent with `Idempotency-Key` · test: retry after timeout → **one** reschedule |
-| FE-F6.3 | Booking lookup + operator refund | 8 | P1 | BE-6.4 | `/admin/bookings` search by PNR/name/payment ref; detail page · `PnrLookup` renders unauthorized reads as **"not found", never "forbidden"** · `RefundDialog`: amount, reason, caps, dual-approval state above threshold · idempotency key required on submit · test: a cross-user PNR renders not-found |
-| FE-F6.4 | Inventory + fare-rule editors | 8 | P1 | BE-3.2, BE-6.7 | `InventoryEditor` sends `version`; stale `409` → reload + diff prompt, **no silent overwrite** · `/admin/fare-rules` CRUD mirroring the DB checks (`adjustment ≥ 0`, percent 0–100) · **no optimistic writes on capacity** · test: two tabs editing → the second save is blocked with a diff prompt |
-
----
-
-### Sprint 11 — Reports · replica · counters (W21–22) — *metric-gated*
-
-**Goal:** pull the scaling levers that have actually triggered. **A gated task that has not triggered is not started — it is carried forward as `P2`.**
-
-**Exit gate:** the triggering metric recovers · V1–V14 still green · `uq_active_seat_claim` guarantee unchanged.
-
-#### Backend — 13 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-7.1 | Read replica for search + reporting | 5 | **P2 — gated** | BE-7.2 | **Trigger:** p95 `/search` > 500 ms **or** `COUNT(*)` > 60 % of DB load · search + reporting read from the replica; **booking writes stay on primary** · replication lag surfaced as a metric; booking re-verifies (`INV-S04` unaffected) · V1–V14 green on the split topology |
-| BE-7.3 | Denormalised `available` counter | 8 | **P2 — gated** | BE-7.1 | **Trigger:** `COUNT(*)` still dominant after BE-7.1 · counter written **only** on the cold path / commit-time, version-guarded · arch test asserts **no read-modify-write on the booking path** · `INV-S04` property test still green |
-
-#### Frontend — 10 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| FE-F6.5 | Reports export + audit viewer | 5 | **P2 — gated** | BE-7.2 | `/admin/reports`: job-style export ("preparing → ready") with a download link, **never blocks the page** · CSV is formula-safe **server-side**; the client does not post-process · `/admin/audit-log`: append-only viewer with filters; rows not editable or deletable in the UI (`INV-G03`) · MFA step-up on export · test: export completes **and** an audit row is written |
-| FE-S11-a | Hardening + regression pass | 5 | P1 | all S1–S10 FE | axe clean across every route · `ApiErrorView` coverage complete for all 14 codes · perf budgets re-asserted (TTFB 500 ms, seat map 100 ms) · Playwright suite green in CI · no `P1` a11y or error-handling finding open |
-
----
-
-### Sprint 12 — Partitioning · split · release (W23–24) — *metric-gated*
-
-**Goal:** the last two scaling levers plus release hardening. Same rule: **a lever that has not triggered is not built.**
-
-**Exit gate:** PG16 partial-index behaviour on a partitioned table **verified and recorded** · correctness suite green on every lever · Release DoD (§1.3) satisfied.
-
-#### Backend — 21 / 36 SP
-
-| ID | Task | SP | Pri | Depends on | Definition of Done |
-|---|---|---|---|---|---|
-| BE-7.4 | Partition `seat_claims` | 8 | **P2 — gated** | BE-4.9 | **Trigger:** > 50 M rows · **first** verify the partial unique index on PG16 in staging and **record the result in `ADRs.md`** · if unsupported → fall back to the `active_seat_holds` table (`database-design.md` §6.3) · `PARTITION BY RANGE (journey_date)` with uniqueness **still global** · V1 + V2 re-run green on the partitioned schema |
-| BE-7.9 | Split-readiness (search extract) | 8 | **P2 — gated** | BE-7.1 | **Trigger:** sustained > 30 % API CPU in search · extract along the **existing port boundary**; booking stays monolithic · the same test suite runs against the extracted service · **`uq_active_seat_claim` guarantee unchanged** — no schema or lock change |
-| BE-S12-a | Release hardening | 5 | P0 | all BE P0/P1 | Release DoD (§1.3) satisfied · runbook written, dashboards + alerts from `concurrency.md` §9.1 deployed · `V1`–`V14` green against real PgBouncer · load test evidence attached: `booking_tx p99 < 50 ms`, `deadlocks_total = 0`, `pool_waiting = 0` · every `INV-*` traced to a passing test |
-
----
-
-## 4. Task summary
-
-| Track | P0 | P1 | P2 | Total tasks | Total SP |
-|---|---|---|---|---|---|
-| Backend | 37 | 22 | 5 | 64 | 338 |
-| Frontend | 21 | 13 | 2 | 36 | 199 |
-| **Total** | **58** | **35** | **7** | **100** | **537** |
-
-| Phase / Feature | Sprints | Tasks | SP |
-|---|---|---|---|
-| BE Phase 1 — Foundation | S1–S2 | 10 | 48 |
-| BE Phase 2 — Authentication | S2–S3 | 10 | 52 |
-| BE Phase 3 — Search | S4 | 7 | 34 |
-| BE Phase 4 — Booking | S5–S6 | 9 | 48 |
-| BE Phase 5 — Payment | S6–S8 | 10 | 48 |
-| BE Phase 6 — Refunds | S8–S9 | 8 | 47 |
-| BE Phase 7 — Optimization *(gated)* | S10–S12 | 9 | 56 |
-| BE release hardening | S12 | 1 | 5 |
-| FE F0 — Foundation | S1–S2 | 6 | 29 |
-| FE F1 — Auth & Account | S2–S4 | 5 | 29 |
-| FE F2 — Search & Discovery | S4–S5 | 5 | 27 |
-| FE F3 — Seat Selection & Checkout | S5–S6 | 5 | 26 |
-| FE F4 — Payment & Confirmation | S7 | 4 | 18 |
-| FE F5 — Tickets & History | S8–S10 | 5 | 31 |
-| FE F6 — Admin Console | S8–S11 | 5 | 34 |
-| FE hardening + regression pass | S11 | 1 | 5 |
-| | | **100** | **537** |
-
----
-
-## 5. Critical path
-
-```
-BE-1.1 → BE-1.3 → BE-1.7 → BE-2.2 → BE-2.5 → BE-4.1 → BE-4.2
-       → BE-4.4 → BE-5.1 → BE-5.3 → BE-5.4 → BE-6.1 → BE-6.3
-       → BE-6.5 → BE-7.2 → BE-7.1 → BE-7.4
-```
-
-| Segment | Owner | Risk if it slips |
+| Sprint | Window | Milestone | Focus | Stories | SP | Exit gate |
+|---|---|---|---|---|---|---|
+| **S1** | W1–2 | **M1** | Foundation: repo, CI, contract, schema, invariant, observability | A1, A2, A3 | **39** | **G1** — `uq_active_seat_claim` proven; drift gate red on drift; pooled-connection evidence |
+| **S2** | W3–4 | **M2** | Registration with OTP; sessions (JWT + rotating refresh) | B1, B2 | **32** | UC-01/UC-02 ACs green; refresh-reuse revokes family |
+| **S3** | W5–6 | **M2 → M3** | RBAC + MFA; search core; fare display (server-side) | B3, C1, C3.1 | **34** +3⚑ | **G2** — default-deny + role matrix in CI; MFA gates privileged login |
+| **S4** | W7–8 | **M3 → M4** | Availability + seat-map reads; interactive seat map; booking transaction | C2, D1, E1 | **40** | **G3** — search p95 ≤ 500 ms; `POST /bookings` atomic with `23505 → 409` |
+| **S5** | W9–10 | **M4** | Concurrency proofs; expiry (lazy + cron); checkout & history | E2, E3, E4 | **35** | **G4a** — 200-way race → 1 winner; idempotent replay; expiry self-healing |
+| **S6** | W11–12 | **M4 → M5** | Hold countdown + conflict recovery; payment port + pay UI; outbox email core | D2, F1, G1 | **40** | **G4 (M4 exit)** — UC-04 + UC-05 ACs green; **G5a** — pay → `PENDING` until webhook |
+| **S7** | W13–14 | **M5** | Webhook confirmation; failure recovery; email resilience; total-integrity proof | F2, F3, G2, C3.2 | **38** | **G5 (M5 exit)** — forged webhook rejected; duplicate → one effect; email end-to-end |
+| **S8** | W15–16 | **M6** | Operator console: trains/schedules, inventory, lookup, audit | H1, H2, H3, H4 | **43** | **G6a** — UC-08 rejection cases green; audit append-only |
+| **S9** | W17–18 | **M6** | Release readiness: security, performance, ops, go-live | I1–I4 | **40** | **G6 (release)** — `milestones.md` §10 final gate |
+| **S10** | W19–20 | — | **Buffer / contingency** — defect burn-down, rework, unplanned blockers | — | 0 | Delivery complete; no new scope |
+| | | | | **30 stories** | **341 + 8 gated = 349** | |
+
+**Not scheduled (gated — ⚪ Nice To Have):**
+
+| Story | SP | Trigger — do not start until it fires |
 |---|---|---|
-| S1 Foundation (BE-1.1 … 1.7) | Backend | Everything downstream stops — no task in S2+ has a ready dependency |
-| S2–S3 Auth (BE-2.2 → 2.7) | Backend | Booking cannot be guarded; FE F1 integration stalls |
-| S5 Booking (BE-4.1 → 4.4) | Backend | **The core guarantee lands here** — any slip pushes payment and refunds |
-| S6 Payment port (BE-5.1) | Backend | Only the adapter waits on OQ-1; the port must not |
-| S10–S12 Gated levers | Backend | Not actually critical — they are `P2` and carry forward rather than block |
+| **US-C4** Read-through availability cache | 5 | Measured `/search` p95 > 500 ms in a production-like load test |
+| **US-D3** Soft holds for instant feedback | 3 | Seat-conflict rate > 2% of booking attempts in load test |
 
-**Frontend is not on the critical path** provided the second engineer joins at S5. With one engineer, FE runs to S16 and *becomes* the critical path — this is the single most important staffing decision in the plan.
+**⚑ Plan-level tasks (not in the 349 SP — add to backlog at refinement):**
 
----
-
-## 6. External gates
-
-| Gate | Blocks | Sprint needed | Mitigation if open |
+| Sprint | Task | Est. | Why |
 |---|---|---|---|
-| **OTP / SMS provider** | BE-2.1 | S2 | Mock behind the notification port (already the design) |
-| **Timetable upstream** | BE-3.1 | S4 | Fixtures + the ACL interface — search is read-only, so stubbing carries no correctness risk |
-| **Gateway selection (`PRD.md` OQ-1)** | BE-5.3 signature scheme, the real adapter | S7 | **BE-5.1 port + mock adapter ships in S6 regardless** — only the adapter and signature scheme wait |
-| **Load-test results** | BE-7.5 | S10 | Conservative defaults already shipped in S2–S4; S10 *tunes*, never invents |
-| **PG16 staging environment** | BE-7.4 verification | S12 | Fallback path documented in advance (`database-design.md` §6.3) |
+| S3 | **Seed schedule/seat data — development/test fixture** (Q1 ✅ resolved *toward operator tooling*; this is **not** the data strategy) | 3 SP | C1 has no data without it — hard dependency |
+| S7 | **Expand EP9** in `product-backlog.md` to task/subtask depth — ✅ **done 2026-12-11** (all 9 epics now at full task/subtask depth) | — | Entry criterion for S9 — **closed early** |
 
 ---
 
-## 7. Sequencing risks
+## 3. Dependency and critical path
 
-| # | Risk | Likelihood | Impact | Mitigation |
+**Critical path:** `S1 (A2.2) → S2 (B1) → S3 (B3) → S4 (E1) → S5 (E2/E3) → S6 (F1) → S7 (F2) → S8 (H1) → S9 (I*)`
+
+- **Fast lane:** C1/C3 start in S3 alongside B3 (EP3 depends on EP1 only) — this is what puts the plan one week ahead of `milestones.md`.
+- **Cross-sprint dependency flagged:** `C3.2.1` (displayed total == charged total) carries a **stale task ID** in the backlog (`Dep: F6.2.1` — an artifact of the retired plan). Reconciled here to **`F1.3.2`**; the proof therefore lands in **S7**, not with the rest of C3. *Backlog edit required at refinement.*
+- **Sequencing rules:** a milestone gate (G1–G6) must be green before the next milestone's Must-Have work starts — except S3, which may start after G1 only.
+- **`apps/api` retention:** the integration suite (`V1` race, `V9` idempotency, `RC-03` expiry) is ported in **S5**; deletion is a **S9/S10 decision** — never earlier (risk `MVP-05`, Blocker).
+
+---
+
+## 4. Sprints
+
+### S1 · Foundation — weeks 1–2
+
+**Goal:** Prove the platform before any feature work — reproducible build, contract-first pipeline, and a schema whose correctness-critical constraint is real, tested, and proven against the pooled connection (disproving `MVP-01` before a single feature line exists).
+
+**Stories:**
+
+| ID | Story | SP | Mark | Deps |
 |---|---|---|---|---|
-| R1 | OQ-1 gateway undecided past S6 | Medium | Payment blocked at S7 | BE-5.1 port + mock in S6; only the adapter is gated |
-| R2 | Second frontend engineer not approved | Medium | **FE becomes the critical path (S16)** | Highest-leverage decision in the plan — approve before S5 |
-| R3 | BE-1.7 OpenAPI pipeline slips | Low | FE F0.4 blocked → FE stalls from S2 | It is `P0` and first in the plan; treat a slip as a sprint-level incident |
-| R4 | V1 fails in S5 | Low | Core guarantee in doubt | Do not proceed to S6; the fix is in the index or the transaction, not in a lock |
-| R5 | Gated levers built early | Medium | Waste, and risk to the guarantee | `P2` rule: **trigger fires or the task is carried forward**, never started on speculation |
-| R6 | Phase 7 scope creeps into S10–S11 | Medium | Delivery slips past S12 | Phase 7 is explicitly open-ended; anything untriggered after S12 goes to a post-launch backlog |
-| R7 | Admin console (F6) under-estimated | Medium | S10–S11 FE pressure | F6.2/F6.3/F6.4 are 24 SP across two sprints at 36 SP capacity — has headroom |
+| US-A1 | Repository, CI, and contract-first pipeline | 13 | 🔴 Must | — |
+| US-A2 | Database schema and the seat-uniqueness invariant | 18 | 🔴 Must | A1.1 |
+| US-A3 | Observability baseline | 8 | 🔴 Must | A1.3 |
+
+**Tasks:**
+
+- **A1.1** Application scaffold and CI pipeline — 5 SP
+  - A1.1.1 Repository, toolchain, pinned Node/pnpm (2) 🔴 · A1.1.2 Lint/typecheck/unit jobs in CI (2) 🔴 · A1.1.3 Feature-flag configuration (1) 🟡 *Should Have*
+- **A1.2** OpenAPI contract and drift gate — 5 SP 🔴
+  - A1.2.1 Author `api/openapi.yaml` for all MVP endpoints (3) · A1.2.2 Spec-drift check job (1) · A1.2.3 Generated typed client (1)
+- **A1.3** HTTP conventions: envelope, errors, correlation — 3 SP 🔴
+  - A1.3.1 Response envelope + validation error model (2) · A1.3.2 `X-Correlation-Id` generation and echo (1)
+- **A2.1** Core schema migration — 8 SP 🔴
+  - A2.1.1 Ten MVP tables + FKs (3) · A2.1.2 Enums + booking status machine, no `CANCELLED` (2) · A2.1.3 Uniqueness: PNR, idempotency key, seat identity (2) · A2.1.4 Idempotent migration tooling (1)
+- **A2.2** Partial unique index — the double-booking guarantee — 5 SP 🔴
+  - A2.2.1 `uq_active_seat_claim … WHERE status='ACTIVE'`, byte-for-byte, no `travel_class` (3) · A2.2.2 Constraint proof test asserting `23505` (2)
+- **A2.3** Database roles, timeouts, pooling — 5 SP 🔴
+  - A2.3.1 Least-privilege app role (2) · A2.3.2 Statement/lock/idle timeouts on the **pooled** connection (2) · A2.3.3 Pooled connection string validated — 50 cold invocations, zero exhaustion (1)
+- **A3.1** Structured logging with redaction — 3 SP 🔴
+  - A3.1.1 JSON logs + token/PNR/email redaction fixtures (2) · A3.1.2 Correlation ID propagation (1)
+- **A3.2** Health checks and alerting — 5 SP 🔴
+  - A3.2.1 Health endpoint + external synthetic check (2) · A3.2.2 Internal-only metrics endpoint (2) · A3.2.3 Alert rules: booking errors, webhook failures, outbox backlog (1)
+
+**Estimated Story Points:** **39** (38 🔴 + 1 🟡)
+**Dependencies:** none — this is the first sprint. Internal order is strict: A1.1 → A1.2/A1.3 → A2 → A3.
+**Exit gate (→ G1):**
+- [ ] Clean clone → install → build → test green locally and in CI
+- [ ] Schema applies to an empty DB; re-run is a no-op (checksum)
+- [ ] Duplicate `ACTIVE` claim test asserts `23505` (evidence linked)
+- [ ] Deliberate spec drift fails CI; generated client compiles
+- [ ] App role denied on `seat_claims` DELETE / `audit_logs` UPDATE; timeouts verified through the pooler
+- [ ] 50 sequential cold invocations exhaust zero connections (`MVP-01` disproven)
+- [ ] Redaction fixtures green; each alert rule proven to fire synthetically
 
 ---
 
-## 8. Traceability
+### S2 · Accounts and sessions — weeks 3–4
 
-| Sprint | Backend roadmap | Frontend roadmap | ADRs |
+**Goal:** Deliver registration (UC-01) and sessions (UC-02) — OTP-verified accounts, short-lived JWTs, rotating refresh with reuse detection — so every later story can trust authentication.
+
+**Stories:**
+
+| ID | Story | SP | Mark | Deps |
+|---|---|---|---|---|
+| US-B1 | Register with OTP | 16 | 🔴 Must | A2.1, A1.2 |
+| US-B2 | Sign in with short-lived JWT and rotating refresh | 16 | 🔴 Must | B1.1 |
+
+**Tasks:**
+
+- **B1.1** Registration endpoint with pending account — 5 SP 🔴 · B1.1.1 Input validation + pending user row (3) · B1.1.2 OTP generation, hashing, expiry (2)
+- **B1.2** OTP verification and activation — 5 SP 🔴 · B1.2.1 Verify + activate as `PASSENGER` (2) · B1.2.2 Resend limit, attempt cap, cooldown (2) · B1.2.3 OTP-service failure leaves no usable account (1)
+- **B1.3** Anti-enumeration and rate limiting — 3 SP 🔴 · B1.3.1 Uniform responses for existing vs new identifiers (2) · B1.3.2 Rate limit → `429`, zero OTP calls (1)
+- **B1.4** Registration UI — 3 SP 🔴 · B1.4.1 Two-step form with resend cooldown, Playwright (2) · B1.4.2 Field errors from `details[]` (1)
+- **B2.1** Login endpoint — 5 SP 🔴 · B2.1.1 argon2id + short-lived access token, timing-equivalent errors (3) · B2.1.2 Rotating refresh cookie with attribute test (2)
+- **B2.2** Refresh rotation with reuse detection — 5 SP 🔴 · B2.2.1 Rotation recorded in `refresh_sessions` (3) · B2.2.2 Replayed refresh revokes session family → `401` + security event (2)
+- **B2.3** Logout and session revocation — 3 SP 🔴 · B2.3.1 Logout revokes presented session (2) · B2.3.2 Independent concurrent sessions (1)
+- **B2.4** Sign-in UI and session bootstrap — 3 SP 🔴 · B2.4.1 Login page + silent refresh (5×`401` → 1 refresh call) (2) · B2.4.2 Session bootstrap, safe logout redirect (1)
+
+**Estimated Story Points:** **32** (all 🔴)
+**Dependencies:** S1 (A2.1 users table, A1.2 contract). B2 starts after B1.1 merges — sequence within the sprint, do not parallelize.
+**Exit gate:**
+- [ ] All five UC-01 Gherkin ACs green as automated tests
+- [ ] All six UC-02 Gherkin ACs green as automated tests
+- [ ] No half-activated account after a simulated OTP-provider outage
+- [ ] Public registration as `OPERATOR`/`ADMIN` → `403`
+- [ ] Refresh cookie attributes pass; login body contains no refresh token; replay revokes the family
+- [ ] Registration issues no session token
+
+---
+
+### S3 · Authorization, MFA, and search core — weeks 5–6
+
+**Goal:** Close the security blockers (`SEC-02`/`SEC-03`: default-deny, executable role matrix, MFA for privileged roles) while opening the fast lane into search — the first user-visible value.
+
+**Stories:**
+
+| ID | Story | SP | Mark | Deps |
+|---|---|---|---|---|
+| US-B3 | Role-based access control and MFA | 16 | 🔴 Must | B2.1 |
+| US-C1 | Search for a train | 13 | 🔴 Must | A2.1 + **seed fixture (Q1 ✅)** |
+| US-C3 *(partial)* | Fare transparency — **C3.1 only**; C3.2 split to S7 | 5 | 🔴 Must | C1.1 |
+| ⚑ *Plan* | Seed schedule/seat data — dev/test fixture (Q1 ✅) | (3) | 🔴 Must | A2.1 |
+
+**Tasks:**
+
+- **B3.1** Default-deny authorization layer — 5 SP 🔴 · B3.1.1 Auth → role → ownership guard chain; ownership yields `404` never `403` (3) · B3.1.2 Public-route allowlist + CI guard-coverage check (2)
+- **B3.2** Role matrix enforcement — 3 SP 🔴 · B3.2.1 Table-driven route × role → status test (2) · B3.2.2 Unknown role denied by default (1)
+- **B3.3** MFA for `OPERATOR`/`ADMIN` — 5 SP 🔴 · B3.3.1 TOTP enrolment with QR (2) · B3.3.2 MFA gates privileged login, uniform error (2) · B3.3.3 Privileged sign-in audited (1)
+- **B3.4** MFA challenge UI — 3 SP 🔴 · B3.4.1 Challenge dialog, Playwright (2) · B3.4.2 Uniform error, no oracle (1)
+- ⚑ **Seed** Schedule + seat-map **fixture** script for dev/test — Q1 ✅ resolved 2026-12-12 (3) 🔴
+- **C1.1** Search endpoint — 5 SP 🔴 · C1.1.1 `POST /search` validation bounds (3) · C1.1.2 Ranked results with seats + flat fare in minor units (2)
+- **C1.2** Search UI — 5 SP 🔴 · C1.2.1 Form with URL-serialized parameters (3) · C1.2.2 Sortable results list (2)
+- **C1.3** Empty and degraded states — 3 SP 🔴 · C1.3.1 Empty state with alternate dates (2) · C1.3.2 Search available when payments fail (1)
+- **C3.1** Server-computed fare everywhere — 5 SP 🔴 · C3.1.1 Flat fare × seats, integer minor units (3) · C3.1.2 No client-side fare arithmetic — arch/lint test (2)
+
+**Estimated Story Points:** **34** backlog + **3** plan-level = **37 effective**
+**Dependencies:** S2 (B2.1); S1 (A2.1, A2.2); **Q1 ✅ resolved — the seed fixture is unblocked.**
+**Exit gate (→ G2, M2 exit):**
+- [ ] Unknown/missing role denied by default; CI fails when an unguarded route is added
+- [ ] Role-matrix table test green; no token for `OPERATOR`/`ADMIN` without a valid MFA code
+- [ ] Every privileged sign-in writes an audit row
+- [ ] UC-03 ACs for search core green; search works with no session; sort persists in the URL
+- [ ] Seed data present; a new schedule is searchable (setup for S4/S8)
+
+---
+
+### S4 · Availability, seat map, and the booking transaction — weeks 7–8
+
+**Goal:** Land the correctness core: honest availability reads, the interactive seat map, and the single-transaction booking path where `23505` becomes `409` and nothing partial is ever written.
+
+**Stories:**
+
+| ID | Story | SP | Mark | Deps |
+|---|---|---|---|---|
+| US-C2 | Availability and seat-map reads | 11 | 🔴 Must | C1.1, A2.2 |
+| US-D1 | Interactive seat map and selection | 13 | 🔴 Must | C2.2 |
+| US-E1 | Create a booking atomically | 16 | 🔴 Must | A2.2, B3.1, C3.1 |
+
+**Tasks:**
+
+- **C2.1** Availability endpoint — 5 SP 🔴 · C2.1.1 Direct count over ≤ 100 seats, `ACTIVE` only, never negative (3) · C2.1.2 Query-plan test — index usage, no seq scan (2)
+- **C2.2** Seat-map endpoint — 3 SP 🔴 · C2.2.1 `GET /trains/{scheduleId}` per-seat state, expired holds read free (2) · C2.2.2 Unknown schedule → `404` (1)
+- **C2.3** Route suggest typeahead — 3 SP 🟡 *Should Have* · C2.3.1 Ranked suggestions within budget (2) · C2.3.2 Negative cache for unknown stations (1)
+- **D1.1** Seat map component — 8 SP 🔴 · D1.1.1 Carriage grid, five seat states (3) · D1.1.2 Keyboard + screen-reader support, axe clean (3) · D1.1.3 Interaction latency ≤ 100 ms in CI (2)
+- **D1.2** Selection and auto-assignment — 5 SP 🔴 · D1.2.1 Exact seat or auto-assign (carriage → seat) up to `MAX_SEATS_PER_BOOKING` (3) · D1.2.2 Property test: 100 auto-assignments, zero invalid picks (2)
+- **E1.1** Canonical booking transaction — 8 SP 🔴 · E1.1.1 One tx: booking + claims + outbox, no network I/O (3) · E1.1.2 `SET LOCAL` timeouts; no `inventory` UPDATE on this path (3) · E1.1.3 `23505 → 409 SEAT_UNAVAILABLE`, no SQLSTATE leak (2)
+- **E1.2** `POST /bookings` with idempotency — 5 SP 🔴 · E1.2.1 Required `Idempotency-Key`; replay returns same PNR (3) · E1.2.2 Key reuse, different payload → `409` (1) · E1.2.3 `MAX_SEATS_PER_BOOKING` guard (1)
+- **E1.3** Booking reads with ownership — 3 SP 🔴 · E1.3.1 Ownership predicate in SQL (2) · E1.3.2 Non-owner → `404` never `403` (1)
+
+**Estimated Story Points:** **40** (37 🔴 + 3 🟡)
+**Dependencies:** S1 (A2.2), S3 (B3.1, C3.1, seed), S1 (A1.2.3 client).
+**Exit gate (→ G3, M3 partial + M4 core):**
+- [ ] UC-03 ACs green incl. cache-disabled case; search p95 ≤ 500 ms evidenced
+- [ ] Availability counts `ACTIVE` claims only; never negative; seat-map reads treat expired holds as free
+- [ ] One transaction inserts booking + claims + outbox — asserted; arch test proves no network I/O inside it
+- [ ] `23505 → 409`, rollback leaves zero partial rows; idempotent replay returns the original PNR
+- [ ] Cross-account read → `404` with zero booking data; seat map keyboard-operable and axe-clean
+
+**🟡 Carry candidate:** US-C2.3 (typeahead) may slip to S5 without blocking the gate.
+
+---
+
+### S5 · Booking proofs, expiry, and checkout — weeks 9–10
+
+**Goal:** Turn "it works" into "it is proven": the race suite that is the MVP's explicit guarantee, self-healing seat expiry, and the checkout path a passenger can actually complete.
+
+**Stories:**
+
+| ID | Story | SP | Mark | Deps |
+|---|---|---|---|---|
+| US-E2 | Prove the no-double-booking guarantee | 13 | 🔴 Must | US-E1 |
+| US-E3 | Release seats from unpaid bookings | 11 | 🔴 Must | US-E1, cron (A1.1) |
+| US-E4 | Checkout and booking self-service | 11 | 🔴 Must | US-E1, A1.2.3 |
+
+**Tasks:**
+
+- **E2.1** Concurrency race suite — 8 SP 🔴 · E2.1.1 200-way race → 1 winner, 199 × `23505` (3) · E2.1.2 Failed attempts leave zero orphan rows (3) · E2.1.3 Suite wired as a merge requirement, ≤ 2 min (2)
+- **E2.2** Idempotency and cache-independence proofs — 5 SP 🔴 · E2.2.1 N parallel replays → one booking, one PNR (2) · E2.2.2 Full flow green with KV stopped/flushed (2) · E2.2.3 `deadlocks_total = 0` asserted (1)
+- **E3.1** Lazy expiry on read — 5 SP 🔴 · E3.1.1 `expires_at <= now()` reads as free (frozen DB clock) (3) · E3.1.2 Status flip + claim release commit together (2)
+- **E3.2** Cron backstop sweep — 4 SP 🔴 · E3.2.1 Single-flight `FOR UPDATE SKIP LOCKED` + DB clock (3) · E3.2.2 Two schedulers → each booking expired exactly once (1)
+- **E3.3** Expiry safety — 2 SP 🔴 · E3.3.1 Re-run never touches `CONFIRMED`/`COMPLETED` (1) · E3.3.2 Cron interval vs 10-min hold verified — **`MVP-02` closed** (1)
+- **E4.1** Checkout review and submit — 6 SP 🔴 · E4.1.1 Review page: per-traveller details, server total (3) · E4.1.2 Idempotency key per checkout intent (2) · E4.1.3 Submit → `201 {pnr, expiresAt}`; key-reuse refetch, never silent re-submit (1)
+- **E4.2** Booking history and detail — 5 SP 🔴 · E4.2.1 Paginated own-bookings list (3) · E4.2.2 Detail with status; foreign PNR → 404 page (2)
+
+**Estimated Story Points:** **35** (all 🔴)
+**Dependencies:** S4 (E1.1/E1.2/E1.3 merged first — E2/E3/E4 all hang off E1); S1 (A1.1 cron config, A1.2.3).
+**Exit gate (→ G4a):**
+- [ ] 200 concurrent claims of one seat → exactly 1 winner; suite required for merge
+- [ ] Post-race row counts = pre-race + single winner (INV-S05); `deadlocks_total = 0`
+- [ ] Same-key replay × N → one booking; full flow green with cache disabled (INV-S06)
+- [ ] Lazy expiry frees seats with cron disabled; cron flips rows exactly once under two schedulers
+- [ ] **`apps/api` port of `V1` / `V9` / `RC-03` merged and green** (`MVP-05` satisfied — `apps/api` may only be deleted after S9 go/no-go)
+- [ ] Checkout → history completable in ≤ 3 interactions from results (NFR-22)
+
+---
+
+### S6 · Hold UX, payment port, and confirmation email — weeks 11–12
+
+**Goal:** Close Milestone 4 (hold countdown + conflict recovery) and open Milestone 5: the payment port with a pay flow that **never** confirms on a client report, plus the outbox-driven confirmation email.
+
+**Stories:**
+
+| ID | Story | SP | Mark | Deps |
+|---|---|---|---|---|
+| US-D2 | Hold countdown and conflict recovery | 11 | 🔴 Must | D1.1, E1.1, E3.1 |
+| US-F1 | Pay through the provider port | 16 | 🔴 Must | US-E1, A1.2 · **Q3** |
+| US-G1 | Outbox-driven confirmation email | 13 | 🔴 Must | US-E1, A2.1 · **Q4** |
+
+**Tasks:**
+
+- **D2.1** Countdown from server time — 5 SP 🔴 · D2.1.1 Render server `expiresAt`; ±5 min skew test (3) · D2.1.2 Urgency styling + polite `aria-live` announcement (2)
+- **D2.2** Seat-conflict recovery — 3 SP 🔴 · D2.2.1 `409` → message + refreshed map, Playwright (2) · D2.2.2 Zero client auto-retry on `409` (1)
+- **D2.3** Expired-hold UX — 3 SP 🔴 · D2.3.1 Expired view with one-click re-search (2) · D2.3.2 No error wall on expiry (1)
+- **F1.1** `PaymentGateway` port + mock adapter — 5 SP 🔴 · F1.1.1 Port + mock; real adapter swappable, zero domain imports (3) · F1.1.2 Server-derived idempotency key + attempt cap (2)
+- **F1.2** Pay endpoint — 5 SP 🔴 · F1.2.1 `POST /bookings/{pnr}/pay` → `202`; client success changes nothing (3) · F1.2.2 Ownership + hold-window guards (1) · F1.2.3 `GET /payments/{pnr}` status lookup (1)
+- **F1.3** Payment UI (SAQ-A) — 6 SP 🔴 · F1.3.1 Hosted fields/redirect — no card input in our DOM (3) · F1.3.2 Amount shown before confirm (2) · F1.3.3 Return to `/checkout/[pnr]/status` (1)
+- **G1.1** Outbox invariant assertions — 3 SP 🔴 · G1.1.1 Outbox row in same tx as `CONFIRMED` (2) · G1.1.2 Rollback → zero rows, zero emails (1)
+- **G1.2** Cron dispatcher — 5 SP 🔴 · G1.2.1 `FOR UPDATE SKIP LOCKED` poll, two dispatchers never double-process (3) · G1.2.2 `processed_at` once; `attempts`/`last_error` recorded (2)
+- **G1.3** Render and send — 5 SP 🔴 · G1.3.1 Confirmation email end-to-end to the provider (3) · G1.3.2 Booking visible in history matching the email (2)
+
+**Estimated Story Points:** **40** (all 🔴)
+**Dependencies:** S4 (E1), S5 (E3.1 for D2; E1.3 for F1.2 guards), S1 (A1.2 contract, A2.1 outbox table). **External gates: Q3 (payment provider) and Q4 (email provider) resolved before F1.2.1/G1.3.1 go live** — mocks are acceptable until then (DoR).
+**Exit gate (→ G4, M4 exit · G5a, M5 start):**
+- [ ] **G4 (Milestone 4 exit):** all UC-04 + UC-05 Gherkin ACs green; countdown immune to client clock skew; conflict path never dead-ends
+- [ ] Pay call leaves booking `PENDING` — asserted; card data never in our DOM or DTOs
+- [ ] Amount charged == amount displayed (server-owned, integer minor units)
+- [ ] Outbox row commits with the state change; rollback produces no email; two dispatchers process zero rows twice
+- [ ] UC-07 main-flow ACs green end-to-end against a real (or staging) provider
+
+---
+
+### S7 · Verified webhook, failure recovery, and email resilience — weeks 13–14
+
+**Goal:** Finish Milestone 5: only a signature-verified webhook can confirm a booking; failures converge to the truth; every email is eventually delivered or alerting. Includes the split total-integrity proof.
+
+**Stories:**
+
+| ID | Story | SP | Mark | Deps |
+|---|---|---|---|---|
+| US-F2 | Confirm only on a verified webhook | 16 | 🔴 Must | US-F1, US-E1 |
+| US-F3 | Recover from failed payments | 11 | 🔴 Must | US-F1, US-D2 |
+| US-G2 | Delivery resilience and backlog alerting | 8 | 🔴 Must | US-G1, A3.2 |
+| US-C3 *(remainder)* | C3.2 total-integrity proof (split from S3 — stale `F6.2.1` dep reconciled to `F1.3.2`) | 3 | 🔴 Must | F1.3.2 |
+| ⚑ *Plan* | Expand **EP9** in the backlog to task depth (entry criterion for S9) | — | 🔴 Must | — |
+
+**Tasks:**
+
+- **F2.1** Webhook handler — 8 SP 🔴 · F2.1.1 Raw-body (`await req.text()`) constant-time signature verify; forged → `401` + zero state change (3) · F2.1.2 Dedupe on provider event id → `200` no-op (3) · F2.1.3 Amount/currency asserted against payments row (2)
+- **F2.2** Confirm transaction — 5 SP 🔴 · F2.2.1 bookings → payments → outbox in one tx, `WHERE status='PENDING'`; 0 rows = no-op (3) · F2.2.2 Webhook on `EXPIRED` → reject + automatic return (2)
+- **F2.3** Late-success and timeout safety — 3 SP 🔴 · F2.3.1 Late webhook after expiry never confirms (2) · F2.3.2 Gateway I/O outside any transaction (1)
+- **F3.1** Failure handling server-side — 5 SP 🔴 · F3.1.1 Decline → `PAYMENT_FAILED`, booking stays `PENDING`, seats held (3) · F3.1.2 Retry reuses the same key → one charge (2)
+- **F3.2** Status polling UI — 4 SP 🔴 · F3.2.1 Backoff polling, cancelled on unmount (2) · F3.2.2 `CONFIRMED` only from server reads (1) · F3.2.3 Failure copy + retry in hold window (1)
+- **F3.3** Degradation and convergence — 2 SP 🔴 · F3.3.1 Gateway down → retry message, search unaffected (1) · F3.3.2 Timeout then refresh resolves once, never duplicated (1)
+- **G2.1** Retry and dedupe — 5 SP 🔴 · G2.1.1 Transient failure retried until delivered (3) · G2.1.2 Triple redelivery → one email (2)
+- **G2.2** Backlog alerting — 3 SP 🔴 · G2.2.1 Threshold alert on oldest unprocessed row (2) · G2.2.2 Bounce recorded without affecting booking (1)
+- **C3.2** Total-integrity proof — 3 SP 🔴 · C3.2.1 Displayed-total == charged-total end-to-end (2) · C3.2.2 No post-payment fee — checkout snapshot (1)
+
+**Estimated Story Points:** **38** (all 🔴)
+**Dependencies:** S6 (F1, G1); S4 (E1); S1 (A3.2 alerting). **EP9 expansion must complete in this sprint** or S9 cannot start (DoR).
+**Exit gate (→ G5, Milestone 5 exit):**
+- [ ] Forged/missing signature → `401` with **zero** state change (asserted)
+- [ ] Duplicate `event_id` → `200` + no-op; one confirmation, one outbox message
+- [ ] Webhook for `EXPIRED` booking rejected, captured money returned exactly once; late webhook never confirms (V6-style)
+- [ ] Decline keeps booking `PENDING` with seats held; same key → one charge ever (INV-M03)
+- [ ] All UC-06 + UC-07 Gherkin ACs green; backlog alert fires synthetically; no DB transaction open during gateway calls
+- [ ] **`PRR-01` closed:** every outbox row reaches `processed_at` or is alerting
+- [ ] ⚑ EP9 expanded; spec regenerated; **G5 recorded in `milestones.md` §10**
+
+---
+
+### S8 · Operator console — weeks 15–16
+
+**Goal:** Give operators their tooling (UC-08) — schedules, seat maps, guarded capacity edits, support lookup, immutable audit — with every rejection case green and MFA wrapping the whole console.
+
+**Stories:**
+
+| ID | Story | SP | Mark | Deps |
+|---|---|---|---|---|
+| US-H1 | Maintain trains, schedules, and seat maps | 16 | 🔴 Must | US-B3, A2.1, C1.1 |
+| US-H2 | Adjust capacity safely | 11 | 🔴 Must | US-H1, A2.2 |
+| US-H3 | Booking lookup for support | 8 | 🔴 Must | US-E1, US-B3 |
+| US-H4 | Immutable audit log | 8 | 🔴 Must (H4.2 🟡) | A2.1, US-B3 |
+
+**Tasks:**
+
+- **H1.1** Admin train/schedule endpoints — 8 SP 🔴 · H1.1.1 `POST/PATCH /admin/trains`, stale version → `409`, MFA step-up + audit (3) · H1.1.2 Seat-map definition ≤ 100 seats, no class dimension (3) · H1.1.3 Claimed seats cannot be removed or renumbered (2)
+- **H1.2** Admin console UI — 5 SP 🔴 · H1.2.1 Role-gated layout with MFA step-up; `403` renders guidance (3) · H1.2.2 Forms with `details[]` errors inline (2)
+- **H1.3** Immediate visibility — 3 SP 🔴 · H1.3.1 New schedule searchable without redeploy (2) · H1.3.2 Idempotent re-sync of schedule data (1)
+- **H2.1** Inventory update endpoint — 5 SP 🔴 · H2.1.1 `PUT /admin/inventory/{scheduleId}` with version guard (3) · H2.1.2 Reject capacity < active claims, message states count (2)
+- **H2.2** Inventory editor UI — 3 SP 🔴 · H2.2.1 Version sent; stale `409` → reload + diff prompt (2) · H2.2.2 No optimistic writes on capacity (1)
+- **H2.3** Negative-inventory protection — 3 SP 🔴 · H2.3.1 DB constraint rejects `available < 0` (2) · H2.3.2 Capacity change effective on next search read (1)
+- **H3.1** Lookup endpoint — 5 SP 🔴 · H3.1.1 Search by PNR / name / payment reference (3) · H3.1.2 Role-restricted + audited (2)
+- **H3.2** Lookup UI — 3 SP 🔴 · H3.2.1 Results view: status timeline, payment, passengers, claims (2) · H3.2.2 Unauthorized read renders "not found" (1)
+- **H4.1** Audit writer — 5 SP 🔴 · H4.1.1 actor/action/target/before-after on every mutation, redacted (3) · H4.1.2 No update/delete path — DB role + no route (2)
+- **H4.2** Audit viewer — 3 SP 🟡 *Should Have* · H4.2.1 Filter by actor/action/date, view access audited (2) · H4.2.2 Append-only rendering (1)
+
+**Estimated Story Points:** **43** (40 🔴 + 3 🟡) — **deliberately front-loaded**; it is the one sprint above the 40 SP band.
+**Dependencies:** S3 (B3, MFA), S4 (E1 lookup, A2.2 capacity floor), S3 (C1.1 visibility test), S1 (A2.3.1 audit write-denial).
+**Exit gate (→ G6a):**
+- [ ] All UC-08 Gherkin ACs green **including every rejection case A1–A6**
+- [ ] Capacity < active claims rejected with the claim count; stale version → `409` with zero write; direct SQL to negative inventory fails at the database
+- [ ] `PASSENGER` on `/admin/*` → `403`; console unreachable without MFA; unknown role denied
+- [ ] Every mutation writes exactly one append-only audit row; no route or UI path can alter one
+- [ ] New schedule searchable on the next read without redeploy
+
+**🟡 Contingency:** if S8 exceeds capacity, **US-H4.2 (audit viewer, 3 SP) slips to S9** — the gate holds on H4.1 (writer + append-only), not the viewer. S8 → 40 SP, S9 → 43 SP.
+
+---
+
+### S9 · Release readiness — weeks 17–18
+
+**Goal:** Ship. Close the remaining production-readiness blockers, prove the system under load and in the deployed topology, and pass the go/no-go with evidence — not optimism.
+
+**Stories:** *(EP9 in `product-backlog.md` is now expanded to task/subtask depth — the table below is **confirmed** against it, not provisional.)*
+
+| ID | Story | SP | Mark | Deps |
+|---|---|---|---|---|
+| US-I1 | Security baseline | 16 | 🔴 Must | A1.1, US-B3 |
+| US-I2 | Performance and load validation | 11 | 🔴 Must | US-E2, US-C1 |
+| US-I3 | Operability and release readiness | 10 | 🔴 Must | US-G2, US-A3, US-I1 |
+| US-I4 | Accessibility and responsive release pass | 3 | 🟡 Should | US-D1, US-E4 |
+
+**Tasks** *(confirmed — full subtask detail lives in `product-backlog.md` EP9):*
+
+- **I1** Security baseline — 16 SP 🔴 · **I1.1** secrets & config (3, `SEC-01` fail-fast boot) · **I1.2** transport & browser hardening (3, TLS 1.3 / HSTS / CSP / CORS) · **I1.3** rate limiting (5, shared storage — Upstash/KV; in-memory limiter was cut, MVP-04) · **I1.4** data protection (5, encryption-at-rest evidence, no-PAN fixture test, NFR-13/14) · plus: OWASP Top 10 pass · webhook + auth penetration pass · role-matrix suite re-run **against staging** (`SEC-02`/`SEC-03` in deployed topology)
+- **I2** Performance and load validation — 11 SP 🔴 · **I2.1** performance budgets (5, search p95 ≤ 500 ms measured + CI budgets) · **I2.2** peak load test (6, 10k users / 2k TPS, `booking_tx p99`, `deadlocks_total = 0`) · plus: `MVP-01`/`MVP-03` re-verified in the production topology · soak run with zero connection exhaustion
+- **I3** Operability and release readiness — 10 SP 🔴 · **I3.1** backup & restore (5, tested restore → `PRD-01` closed) · **I3.2** runbook & alerting (5, runbook + dashboards proven to fire, `PRR-01`) · plus: synthetic book→pay→email check deployed · rollback path documented
+- **I4** Accessibility & responsive pass — 3 SP 🟡 · **I4.1** axe sweep across core routes (2) · **I4.2** 360 px / 768 px verification (1)
+
+**Go/no-go checklist (S9 exit):** Release DoD (`product-backlog.md` §7) green — plus the sprint-only items: `mvp-scope.md` blockers closed or explicitly waived with sign-off · `apps/api` retirement decision recorded (with **Q7**) · feature flags configured for progressive rollout (NFR-25, task A1.1.3) · **G6 evidence pack** assembled · UC traceability spot-check (`use-cases.md` → tests).
+
+**Estimated Story Points:** **40** (37 🔴 + 3 🟡)
+**Dependencies:** S8 (all feature epics done); ~~EP9 expanded in S7~~ **satisfied 2026-12-11**; staging environment provisioned before S9 starts.
+**Exit gate (→ G6, Milestone 6 / Release DoD):**
+- [ ] UC-08 ACs green in **staging** (not just local)
+- [ ] Production restore tested end-to-end with evidence (`PRD-01`)
+- [ ] Synthetic path green: register → search → book → pay (test mode) → `CONFIRMED` → email received
+- [ ] All three critical alerts fire in a synthetic failure
+- [ ] Load evidence: no connection exhaustion, region-aligned latency, search p95 ≤ 500 ms
+- [ ] All six `mvp-scope.md` blockers closed or waived with sign-off
+- [ ] Release DoD signed; go/no-go recorded
+
+---
+
+### S10 · Buffer — weeks 19–20
+
+**Goal:** Contingency only. Burn down defects, absorb carry-over, re-run the full proof suite, and protect the go/no-go date.
+
+**Contents (in priority order):**
+1. 🔴 Any Must-Have carry-over from S1–S9 (these block release until done).
+2. 🔴 Defect burn-down from staging soak and the go/no-go review.
+3. 🟡 Deferred Should Haves (candidates: `C2.3` typeahead, `H4.2` audit viewer, `A1.1.3` feature flags — only if everything else is green).
+4. ⚪ Gated stories **only if their trigger fired** (`US-C4`, `US-D3`) — otherwise they stay unscheduled.
+
+**No new scope may enter S10.** Anything new goes to the post-MVP backlog with a re-estimate.
+
+---
+
+## 5. Schedule vs `milestones.md`
+
+| Gate | `milestones.md` week | Sprint plan | Delta |
 |---|---|---|---|
-| S1 | Phase 1 (1.1–1.7) | F0 (F0.1, F0.2, F0.3, F0.6) | 001, 005, 007, 009, 010 |
-| S2 | Phase 1 (1.8–1.10) + Phase 2 (2.1–2.3) | F0 (F0.4, F0.5) + F1 (F1.2) | 005, 006, 007 |
-| S3 | Phase 2 (2.4–2.10) | F1 (F1.1, F1.3, F1.5) | 006 |
-| S4 | Phase 3 (3.1–3.7) | F1 (F1.4) + F2 (F2.1, F2.5) | 006, 011 |
-| S5 | Phase 4 (4.1–4.5, 4.7) | F2 (F2.2–F2.4) + F3 (F3.1) | **002, 003, 004, 012** |
-| S6 | Phase 4 (4.6, 4.8, 4.9) + Phase 5 (5.1, 5.2, 5.9) | F3 (F3.2–F3.5) | 003, 004, 005, 008, 012 |
-| S7 | Phase 5 (5.3–5.7, 5.10) | F4 (F4.1–F4.4) | 005, 008 |
-| S8 | Phase 5 (5.8) + Phase 6 (6.1–6.3, 6.7) | F5 (F5.1–F5.3) + F6 (F6.1) | 005, 008, 012 |
-| S9 | Phase 6 (6.4–6.6, 6.8) | F5 (F5.4) + F6 (F6.2) | 006, 008, 012 |
-| S10 | Phase 7 (7.2, 7.5–7.8) | F5 (F5.5) + F6 (F6.3, F6.4) | 001, 002, 011 |
-| S11 | Phase 7 (7.1, 7.3) | F6 (F6.5) + hardening | 001, 002, 011 |
-| S12 | Phase 7 (7.4, 7.9) + release | — | 001, 002, 011 |
+| **G1** Foundation | end w3 | end **S1 (w2)** | **1 week ahead** — held as reserve, not re-absorbed |
+| **G2** Authentication | end w6 | end **S3 (w6)** | on plan |
+| **G3** Search | end w8 | end **S4 (w8)** | on plan (C3.2 proof split to S7) — **Q1 ✅ resolved, exit criterion unblocked** |
+| **G4** Booking | end w12 | end **S6 (w12)** | on plan |
+| **G5** Payments | end w15 | end **S7 (w14)** | **1 week ahead** |
+| **G6** Release | end w18 | end **S9 (w18)** | on plan |
+| Buffer | w19–20 | **S10** | on plan |
 
+**Rule:** the ~1 week of gain is **schedule reserve**. Do not pull S10 scope forward into S1–S9; do not start gated stories early to "use the time".
+
+---
+
+## 6. Carry-over and re-planning rules
+
+1. **A slipped 🔴 Must-Have story blocks sprint close.** Re-plan at the boundary: either (a) reduce the next sprint's scope by the carry amount, or (b) invoke the fallback trigger (§1.1) and notify the stakeholder.
+2. **Maximum one story carry-over per sprint.** Two or more means the sprint was over-committed — reduce the *next* sprint's committed SP by the overflow.
+3. **Split, don't stall:** a story that is not Ready (§1.4) is split at its task boundary (as C3 was: C3.1 → S3, C3.2 → S7).
+4. **Gated stories are never carry-over candidates** — they are not committed in the first place.
+5. Every carry-over is recorded in the sprint report with a **reason** (dependency, estimate miss, defect, external gate) — reasons drive the calibration review after S3 and S6.
+
+---
+
+## 7. Traceability
+
+| Sprint | Milestone | Use cases | Epics |
+|---|---|---|---|
+| S1 | M1 Foundation | — | EP1 |
+| S2 | M2 Authentication | UC-01, UC-02 | EP2 |
+| S3 | M2 → M3 | UC-02, UC-03 | EP2, EP3 |
+| S4 | M3 → M4 | UC-03, UC-04, UC-05 | EP3, EP4, EP5 |
+| S5 | M4 | UC-04, UC-05 | EP5 |
+| S6 | M4 → M5 | UC-04, UC-05, UC-06, UC-07 | EP4, EP6, EP7 |
+| S7 | M5 | UC-06, UC-07 | EP6, EP7 |
+| S8 | M6 | UC-08 | EP8 |
+| S9 | M6 | UC-01…UC-08 (release evidence) | EP9 |
+| S10 | — | — | — |
+
+**Open dependencies at plan time:** **EP9 expansion** (S9 entry) · `C3.2.1` stale dependency ID (backlog edit, S3/S7 split) · staging environment provisioned before S9. *(**Q1** closed 2026-12-12 — operator tooling · **Q3/Q4** closed 2026-12-12 — Stripe/Resend · **Q6** closed 2026-12-12 — value 9. **Q5/Q7** stay open as stack divergence (A); they gate A1.1, not a sprint.)*
+
+### 7.1 Provisional register — **empty as of 2026-12-12**
+
+**Nothing in this plan is provisional.** Every decision that gated work has been recorded in `prd.md` §8, so every row below — and every story in §4 — is startable as soon as its *ordinary* dependencies are met.
+
+Standing rule, retained for any future decision: work whose shape or existence depends on an unresolved open decision is **provisional by default** — schedulable for capacity, not startable until `prd.md` §8 records the decision.
+
+**Cleared:**
+
+| Item | Sprint | Was blocked on | Now |
+|---|---|---|---|
+| ⚑ Seed schedule/seat data (3 SP) | S3 | **Q1** | ✅ **Startable** — a **dev/test fixture**, not the data strategy |
+| **US-C1** Search for a train (13 SP) | S3 | **Q1** (data source) | ✅ **Startable** — EP3 entry criterion met |
+| **US-H1** Operator tooling (16 SP) | S8 | **Q1** | ✅ **Startable, P0, launch-blocking** — the "drop to Phase 2" contingency is void |
+| EP3 entry criterion | S3 | **Q1** | ✅ **Met** |
+| **E1.2.3** `MAX_SEATS_PER_BOOKING` guard (1 SP) | S4 | **Q6** | ✅ **Startable** — ships at **9**, confirmed rather than provisional |
+| **D1.2.1** auto-assign bound (3 SP) | S4 | **Q6** | ✅ **Startable** — bound applies at **9** |
+
+> **✅ Divergence closed 2026-12-12.** `prd.md` §8 recorded Q1 as *"Resolved toward operator tooling (FR-37)"* while this plan and `milestones.md` treated Q1 as open with *seeding* as the S3 default. **The PRD stands; the plan was wrong — and not about the outcome, about the question.** The plan's seed task claimed to *"resolve Q1 toward seeding,"* but a seed script answers *"how does data reach dev/test?"*, not *"is schedule management an MVP capability?"* Those were never alternatives: EP3 needs fixtures whoever creates production data, and `OPERATOR` needs FR-37 or the role ships inert. Both documents now say the same thing — **tooling is the product, the seed script is the fixture.** Q6 followed the same day: **`MAX_SEATS_PER_BOOKING = 9`** was adopted as the confirmed value, so the guard and bound are no longer provisional either. **All six rows above are cleared; the register is empty.**
+>
+> ⚠️ **One thing was deliberately *not* defaulted.** Q5 (Postgres provider) and Q7 (deployment) cannot take a default: `PROJECT_CONTEXT.md` is the declared source of truth for stack and names **MongoDB / Express / Railway + Vercel**, contradicting accepted ADR-001/ADR-010. `docs/README.md` forbids contradicting an accepted ADR without a **superseding ADR**, which does not yet exist. Those two stay open and are tracked as **stack divergence (A)** — they gate scaffold task A1.1, but they gate no sprint above.

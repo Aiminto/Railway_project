@@ -1,0 +1,816 @@
+openapi: 3.0.3
+info:
+  title: Railway Ticket Booking API
+  version: 2.0.0-draft
+  description: |
+    Contract for the Express API (`apps/api`) of the Railway Ticket Booking System.
+
+    **Conventions**
+    - Success bodies are `{ "data": <payload> }`; errors are `{ "error": { "code", "message", "details?" } }`.
+    - Money is **integer minor units** (`fareMinor`, `amountMinor`) + `currency`. Never floats.
+    - Authentication: Better Auth HTTP-only session cookie (`better-auth.session_token`).
+    - `x-role` marks the required role; authorization is **default-deny**.
+    - Cross-account reads return `404`, never `403`.
+    - This file supersedes `api/openapi.yaml` (Next.js/Postgres stack) — drift fails CI.
+
+servers:
+  - url: https://api.example.railway.app
+    description: Railway (production)
+  - url: http://localhost:4000
+    description: local development
+
+tags:
+  - name: health
+  - name: auth
+  - name: search
+  - name: bookings
+  - name: payments
+  - name: admin
+
+paths:
+  /api/health:
+    get:
+      tags: [health]
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+  # --- Auth: endpoints owned by Better Auth (mounted at /api/auth/*) ---
+
+  /api/auth/sign-in/email-otp:
+    post:
+      tags: [auth]
+      summary: Sign in with email OTP (Better Auth)
+      description: Framework-owned endpoint. Business code never reads credentials.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, otp]
+              properties:
+                email: { type: string, format: email }
+                otp: { type: string, minLength: 6, maxLength: 6 }
+      responses:
+        "200":
+          description: Session cookie set
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/auth/sign-out:
+    post:
+      tags: [auth]
+      summary: Revoke the current session
+      responses:
+        "200":
+          description: Session revoked
+
+  /api/auth/get-session:
+    get:
+      tags: [auth]
+      summary: Current session and role
+      responses:
+        "200":
+          description: Session (or null when signed out)
+          content:
+            application/json:
+              schema:
+                type: object
+                nullable: true
+                properties:
+                  data:
+                    nullable: true
+                    allOf:
+                      - $ref: "#/components/schemas/SessionUser"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # --- Search (public) ---
+
+  /api/stations/suggest:
+    get:
+      tags: [search]
+      summary: Station typeahead
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 40 }
+      responses:
+        "200":
+          description: Ranked station matches
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Station" }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/schedules/search:
+    get:
+      tags: [search]
+      summary: Search runs by origin, destination, date
+      description: Read-only, unauthenticated, index-backed. p95 target 500 ms.
+      security: []
+      parameters:
+        - name: origin
+          in: query
+          required: true
+          schema: { type: string, example: NDLS }
+        - name: destination
+          in: query
+          required: true
+          schema: { type: string, example: BCT }
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date, example: "2026-12-20" }
+        - name: passengers
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 6, default: 1 }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [departAt, duration, fare], default: departAt }
+      responses:
+        "200":
+          description: Matching runs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      results:
+                        type: array
+                        items: { $ref: "#/components/schemas/ScheduleSummary" }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/schedules/{scheduleId}:
+    get:
+      tags: [search]
+      summary: Seat map and run detail
+      security: []
+      parameters:
+        - name: scheduleId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Run with per-seat state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/ScheduleDetail" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # --- Bookings ---
+
+  /api/bookings:
+    post:
+      tags: [bookings]
+      summary: Create a booking (atomic: booking + seat claims + outbox)
+      description: |
+        One transaction. Conflict on an active seat claim → `409 SEAT_UNAVAILABLE`
+        (database-enforced, never retried server-side). Replay with the same
+        `Idempotency-Key` + payload returns the original booking.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookingCreate" }
+      responses:
+        "201":
+          description: Booking created (PENDING, hold started)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      pnr: { type: string, example: K7Q2M9X4 }
+                      status: { type: string, enum: [PENDING] }
+                      expiresAt: { type: string, format: date-time }
+                      amountMinor: { type: integer, example: 300000 }
+                      currency: { type: string, example: INR }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: |
+            `SEAT_UNAVAILABLE` (seat claimed concurrently) or
+            `IDEMPOTENCY_KEY_REUSED` (same key, different payload).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "`MAX_SEATS_PER_BOOKING` exceeded"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    get:
+      tags: [bookings]
+      summary: Own booking history
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Bookings owned by the caller (ownership predicate in the query)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Booking" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/bookings/{pnr}:
+    get:
+      tags: [bookings]
+      summary: Booking detail
+      description: Foreign PNR → 404 (never 403).
+      parameters:
+        - name: pnr
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Booking
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Booking" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/bookings/{pnr}/pay:
+    post:
+      tags: [payments]
+      summary: Request payment (returns provider redirect or hosted fields)
+      description: |
+        Returns `202` and leaves the booking `PENDING`. Confirmation happens only
+        on the signed webhook — a client-reported success changes nothing.
+      parameters:
+        - name: pnr
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider]
+              properties:
+                provider: { type: string, enum: [stripe], default: stripe }
+      responses:
+        "202":
+          description: Payment initiated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/PaymentIntent" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`HOLD_EXPIRED` — booking is EXPIRED"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/payments/{pnr}:
+    get:
+      tags: [payments]
+      summary: Payment status for a booking
+      parameters:
+        - name: pnr
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Latest payment attempt, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Payment" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/payments/webhook:
+    post:
+      tags: [payments]
+      summary: Provider webhook — the only path that confirms a booking
+      description: |
+        Raw body is read before signature verification (constant-time compare).
+        Duplicate `providerEventId` → `200` no-op. Invalid signature → `401` with
+        zero state change. Webhook for an EXPIRED booking → rejected, money returned.
+      security: []
+      parameters:
+        - name: X-Signature
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Accepted (processed or deduplicated no-op)
+        "401":
+          description: Invalid or missing signature — zero state change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  # --- Admin / Operator ---
+
+  /api/admin/trains:
+    post:
+      tags: [admin]
+      summary: Create a train
+      x-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrainCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Train" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    get:
+      tags: [admin]
+      summary: List trains
+      x-role: operator
+      responses:
+        "200":
+          description: Trains
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Train" }
+
+  /api/admin/trains/{trainId}:
+    patch:
+      tags: [admin]
+      summary: Update a train
+      x-role: operator
+      parameters:
+        - name: trainId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+      responses:
+        "200":
+          description: Updated
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/admin/schedules:
+    post:
+      tags: [admin]
+      summary: Create a run (train + date + route + seat map, ≤ 100 seats)
+      x-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScheduleCreate" }
+      responses:
+        "201":
+          description: Created — searchable on the next read
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/ScheduleAdmin" }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/admin/schedules/{scheduleId}:
+    put:
+      tags: [admin]
+      summary: Edit a run (seat map / capacity), version-guarded
+      description: |
+        Stale `version` → 409 with no write. Seat edits that would drop a seat
+        with an ACTIVE claim are rejected with the current claim count.
+      x-role: operator
+      parameters:
+        - name: scheduleId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, example: 4 }
+                seats:
+                  type: array
+                  maxItems: 100
+                  items: { $ref: "#/components/schemas/SeatDef" }
+                departAt: { type: string, format: date-time }
+                arriveAt: { type: string, format: date-time }
+                fareMinor: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Updated
+        "409":
+          description: "`VERSION_CONFLICT` (no write) or `SEAT_CLAIMED` (capacity floor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/admin/bookings:
+    get:
+      tags: [admin]
+      summary: Booking lookup for support (PNR / passenger name / payment reference)
+      x-role: operator
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 3 }
+      responses:
+        "200":
+          description: Matching bookings with payment and claim state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Booking" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/admin/audit-logs:
+    get:
+      tags: [admin]
+      summary: Append-only audit trail (viewing is itself audited)
+      x-role: admin
+      parameters:
+        - name: actor
+          in: query
+          schema: { type: string }
+        - name: action
+          in: query
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Audit entries, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditLog" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: better-auth.session_token
+
+  responses:
+    ValidationError:
+      description: Malformed request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing/expired session
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Insufficient role (default-deny middleware)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Not found (also returned for records the caller does not own)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Too many attempts
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - VALIDATION_FAILED
+                - UNAUTHENTICATED
+                - FORBIDDEN
+                - NOT_FOUND
+                - SEAT_UNAVAILABLE
+                - IDEMPOTENCY_KEY_REUSED
+                - HOLD_EXPIRED
+                - VERSION_CONFLICT
+                - SEAT_CLAIMED
+                - MAX_SEATS_EXCEEDED
+                - RATE_LIMITED
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  issue: { type: string }
+
+    SessionUser:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [passenger, operator, admin] }
+        mfaEnabled: { type: boolean }
+
+    Station:
+      type: object
+      properties:
+        code: { type: string, example: NDLS }
+        name: { type: string, example: New Delhi }
+        city: { type: string, example: Delhi }
+
+    SeatDef:
+      type: object
+      required: [seatId, carriage, seatNo]
+      properties:
+        seatId: { type: string, example: "A-01" }
+        carriage: { type: string, example: A }
+        seatNo: { type: string, example: "01" }
+        features:
+          type: array
+          items: { type: string, enum: [window, aisle, accessible] }
+
+    SeatState:
+      type: object
+      required: [seatId, state]
+      properties:
+        seatId: { type: string, example: "A-01" }
+        carriage: { type: string, example: A }
+        seatNo: { type: string, example: "01" }
+        state:
+          type: string
+          enum: [AVAILABLE, HELD, SOLD, UNSELLABLE]
+          description: HELD = active claim not yet expired; expired claims read as AVAILABLE
+
+    ScheduleSummary:
+      type: object
+      properties:
+        scheduleId: { type: string }
+        trainNo: { type: string, example: "12951" }
+        trainName: { type: string, example: Mumbai Rajdhani }
+        departAt: { type: string, format: date-time }
+        arriveAt: { type: string, format: date-time }
+        durationMin: { type: integer, example: 215 }
+        seatsAvailable: { type: integer, maximum: 100, example: 42 }
+        fareMinor: { type: integer, example: 150000 }
+        currency: { type: string, example: INR }
+
+    ScheduleDetail:
+      allOf:
+        - $ref: "#/components/schemas/ScheduleSummary"
+        - type: object
+          properties:
+            originCode: { type: string, example: NDLS }
+            destinationCode: { type: string, example: BCT }
+            journeyDate: { type: string, format: date }
+            seats:
+              type: array
+              maxItems: 100
+              items: { $ref: "#/components/schemas/SeatState" }
+
+    PassengerInput:
+      type: object
+      required: [fullName]
+      properties:
+        fullName: { type: string, minLength: 2, maxLength: 80 }
+        age: { type: integer, minimum: 0, maximum: 120 }
+
+    BookingCreate:
+      type: object
+      required: [scheduleId, passengers]
+      properties:
+        scheduleId: { type: string }
+        passengers:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/PassengerInput" }
+        seats:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [seatId]
+            properties:
+              seatId: { type: string, example: "A-01" }
+          description: Omit when autoAssign is true
+        autoAssign: { type: boolean, default: false }
+
+    Booking:
+      type: object
+      properties:
+        pnr: { type: string, example: K7Q2M9X4 }
+        status:
+          type: string
+          enum: [PENDING, CONFIRMED, COMPLETED, EXPIRED]
+        scheduleId: { type: string }
+        journeyDate: { type: string, format: date }
+        passengers:
+          type: array
+          items: { $ref: "#/components/schemas/PassengerInput" }
+        seats:
+          type: array
+          items:
+            type: object
+            properties:
+              seatId: { type: string }
+              carriage: { type: string }
+              seatNo: { type: string }
+        amountMinor: { type: integer, example: 300000 }
+        currency: { type: string, example: INR }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    PaymentIntent:
+      type: object
+      properties:
+        pnr: { type: string }
+        status: { type: string, enum: [PENDING] }
+        amountMinor: { type: integer, example: 300000 }
+        currency: { type: string, example: INR }
+        redirectUrl:
+          type: string
+          format: uri
+          description: Provider-hosted payment page (card data never touches our DOM)
+
+    Payment:
+      type: object
+      properties:
+        bookingId: { type: string }
+        provider: { type: string, example: stripe }
+        status: { type: string, enum: [PENDING, SUCCEEDED, FAILED] }
+        amountMinor: { type: integer }
+        currency: { type: string }
+        failureReason: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    TrainCreate:
+      type: object
+      required: [trainNo, name]
+      properties:
+        trainNo: { type: string, example: "12951" }
+        name: { type: string, example: Mumbai Rajdhani }
+
+    Train:
+      type: object
+      properties:
+        trainId: { type: string }
+        trainNo: { type: string }
+        name: { type: string }
+
+    ScheduleCreate:
+      type: object
+      required: [trainId, journeyDate, originCode, destinationCode, departAt, arriveAt, fareMinor, seats]
+      properties:
+        trainId: { type: string }
+        journeyDate: { type: string, format: date }
+        originCode: { type: string, example: NDLS }
+        destinationCode: { type: string, example: BCT }
+        departAt: { type: string, format: date-time }
+        arriveAt: { type: string, format: date-time }
+        fareMinor: { type: integer, minimum: 0, example: 150000 }
+        currency: { type: string, default: INR }
+        seats:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: "#/components/schemas/SeatDef" }
+
+    ScheduleAdmin:
+      allOf:
+        - $ref: "#/components/schemas/ScheduleDetail"
+        - type: object
+          properties:
+            trainId: { type: string }
+            version: { type: integer, example: 1 }
+            status: { type: string, enum: [active, cancelled] }
+
+    AuditLog:
+      type: object
+      properties:
+        actorId: { type: string }
+        actorRole: { type: string, enum: [operator, admin] }
+        action: { type: string, example: schedule.create }
+        target: { type: string }
+        before: { type: object, nullable: true }
+        after: { type: object, nullable: true }
+        at: { type: string, format: date-time }
+
+security:
+  - sessionCookie: []

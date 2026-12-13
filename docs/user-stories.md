@@ -1,499 +1,529 @@
-# User Stories — Railway Ticket Booking System
+# User Stories & Acceptance Criteria — Railway Ticket Booking System (MVP)
 
 | Field | Value |
 |---|---|
-| **Source** | `prd.md` v1.0 |
-| **Baseline** | `../PRD.md`, `../docs/ADRs.md`, `../docs/domain-model.md` |
-| **Date** | 2026-12-10 |
+| **Status** | Draft v2.0 — PM rewrite |
+| **Date** | 2026-12-11 |
+| **Owner** | Product |
+| **Sources** | `docs/prd.md` v2.0 · `docs/use-cases.md` v2.0 |
+| **Scope** | **MVP only** — 9 epics · 30 stories · 349 SP (estimates, tasks, and subtasks in `docs/product-backlog.md`) |
+| **Companions** | `docs/use-cases.md` (UC-01…08) · `docs/product-backlog.md` (epics → tasks → subtasks) |
 
 **Format:** `As a <role> / I want <goal> / So that <benefit>` + acceptance criteria (AC).
-**Priority:** P0 = MVP, P1 = Phase 2, P2 = Phase 3.
+**Priority:** **P0** = launch-blocking · **P1** = important, may slip one sprint · **P2** = gated, do not start until the trigger fires.
+**Ordering:** stories are grouped by epic in delivery sequence; the priority field carries the value judgement.
+**Every story maps to at least one use case in `docs/use-cases.md` — no orphan stories, no use case without a story.**
 
 ---
 
-## Epic 1 — Search & Discovery
+## Epic EP1 · Foundation & Platform *(enabler — no direct user, everything depends on it)*
 
-### US-01 · Find a train
-> As a **Passenger**
-> I want to search trains by origin, destination, date, passenger count, and class
-> So that I can find a journey that fits my plans without calling a call center
+### US-A1 · Repository, CI, and contract-first pipeline
 
-- **Priority:** P0 · **Covers:** FR-01, FR-02
+> As an **engineer on this product**, I want every change validated against a living API contract, so that features integrate without drift and defects are caught before release.
 
-**AC:**
-- [ ] Given an origin, destination, and date, when I search, then I receive matching trains within 500 ms (p95)
-- [ ] I can widen the search to ±3 days and see fare indications for adjacent dates
-- [ ] Results are sortable by departure time, duration, and fare, with the sort persisted in the URL
-- [ ] Each result shows per-class seat counts (e.g. `Standard 42/60`)
-- [ ] Given no trains match, when results are empty, then I see a clear message with alternate dates suggested
-- [ ] Given I am not authenticated, when I search, then I am not prompted to log in
+- **Priority:** P0 · **Estimate:** 13 SP · **Covers:** PRD §6 Foundation, ADR-007, NFR-25
+- **Value:** The rail every other story ships on — a slip here blocks all feature work.
 
-### US-02 · Inspect seat availability
-> As a **Passenger**
-> I want to see which seats are free on a specific train
-> So that I can choose where I sit before I pay
+**Acceptance criteria:**
+- [ ] Given a clean clone, when install → build → test run, then they pass locally and in CI.
+- [ ] Given a DTO changes without a spec diff, when CI runs, then the build fails (ADR-007 drift gate).
+- [ ] Given the generated client, when the app compiles, then no hand-written fetch wrapper exists (lint-enforced).
+- [ ] Given any API response, when inspected, then it uses the standard envelope and carries `X-Correlation-Id`.
+- [ ] Given a feature flag is toggled, when the app runs, then behaviour changes without a redeploy (NFR-25).
 
-- **Priority:** P0 · **Covers:** FR-02, FR-03
+### US-A2 · Database schema and the seat-uniqueness invariant
 
-**AC:**
-- [ ] Selecting a result displays the seat map by carriage and class
-- [ ] Occupied seats are visually distinct and not selectable
-- [ ] Availability may be up to 15 s stale, but I am never shown a seat as free that has already been sold
-- [ ] Given a seat is taken while I view it, when I select it, then I receive a clear "no longer available" message and a refreshed map
-- [ ] Accessibility-marked seats and their eligibility rules are labelled
+> As a **passenger**, I want certainty that my seat cannot be sold to someone else, so that I am never turned away at the gate.
 
-### US-03 · See the full price
-> As a **Passenger**
-> I want the all-inclusive fare before I pay
-> So that there are no surprises at checkout or on my statement
+- **Priority:** P0 · **Estimate:** 18 SP · **Covers:** PRD §6 Foundation, NFR-09/10/11, ADR-003
+- **Value:** The MVP's explicit guarantee (G2) lives here — this is the reason the product can be trusted at all.
 
-- **Priority:** P0 · **Covers:** FR-04
+**Acceptance criteria:**
+- [ ] Given an empty database, when migrations run, then they apply clean and are a no-op on re-run.
+- [ ] Given `uq_active_seat_claim (schedule_id, journey_date, carriage, seat_no) WHERE status='ACTIVE'`, when a second `ACTIVE` claim for one seat is inserted, then it fails with `23505`.
+- [ ] Given the app database role, when it attempts to delete audit rows or claims, then the operation is denied.
+- [ ] Given connection settings, when verified through the pooled endpoint, then statement/lock/idle timeouts are enforced (risk MVP-01 closed).
+- [ ] Given any booking row, when its status is read, then it is one of `PENDING/CONFIRMED/COMPLETED/EXPIRED` only (NFR-11).
 
-**AC:**
-- [ ] The fare breakdown shows base fare, adjustments, taxes, and booking fee as separate lines
-- [ ] The total shown before payment equals the amount charged
-- [ ] No fee appears for the first time after payment is submitted
-- [ ] Discounted fares display both the original and the discounted amount
+### US-A3 · Observability baseline
 
----
+> As the **team on call**, I want every request traceable and every critical failure alerted, so that production problems are diagnosed in minutes, not hours.
 
-## Epic 2 — Booking
+- **Priority:** P0 · **Estimate:** 8 SP · **Covers:** NFR-23/24
+- **Value:** Launch without visibility means every incident starts blind.
 
-### US-04 · Create a booking
-> As a **Passenger**
-> I want to book one or more passengers in a single transaction and get a PNR
-> So that I have a reference I can use to check in, cancel, or get support
-
-- **Priority:** P0 · **Covers:** FR-05, FR-09
-
-**AC:**
-- [ ] A successful booking returns a unique, human-readable PNR
-- [ ] I can book up to 9 passengers in one transaction (configurable); exceeding the limit is blocked with a clear message
-- [ ] Passenger details are captured per traveller, not per booking
-- [ ] Replaying the same request with the same `Idempotency-Key` returns the original booking, never a second one
-
-### US-05 · Choose my seat
-> As a **Passenger**
-> I want to pick an exact seat or let the system assign one
-> So that I can sit together with my travelling companions
-
-- **Priority:** P0 · **Covers:** FR-07
-
-**AC:**
-- [ ] I can select specific seats or opt for auto-assignment
-- [ ] I can express preferences: window, aisle, quiet coach, accessible
-- [ ] Multi-passenger bookings can seat the group adjacently when seats are available
-- [ ] Auto-assignment never seats passengers in an occupied or non-existent seat
-
-### US-06 · Hold my seat while I pay
-> As a **Passenger**
-> I want my selected seat held for 10 minutes during checkout
-> So that I don't lose it while entering payment details
-
-- **Priority:** P0 · **Covers:** FR-06
-
-**AC:**
-- [ ] The seat is held from selection until payment or a 10-minute timeout
-- [ ] A visible countdown shows the remaining hold time
-- [ ] On expiry, the seat is released and I can search again without error
-- [ ] Extending the hold is not possible once payment has been submitted
-
-### US-07 · Never be sold a seat twice
-> As a **Passenger**
-> I want certainty that the seat I paid for cannot be sold to anyone else
-> So that I can travel without being turned away at the gate
-
-- **Priority:** P0 · **Covers:** FR-08 · **Guarantee:** ADR-003
-
-**AC:**
-- [ ] Given two passengers select the same seat simultaneously, when both submit, then exactly one succeeds and the other receives `409 SEAT_UNAVAILABLE`
-- [ ] The guarantee holds with the cache layer disabled, flushed, or unavailable
-- [ ] After any failed booking attempt, no partial booking or orphaned seat claim remains
-- [ ] A database-level constraint enforces this — no application or lock logic is required for correctness
-
-### US-08 · Apply a promo code
-> As a **Passenger**
-> I want to redeem a discount code at checkout
-> So that I pay the price I was promised
-
-- **Priority:** P1 · **Covers:** FR-10
-
-**AC:**
-- [ ] A valid code reduces the total before payment and shows the applied amount
-- [ ] An expired, invalid, or already-used code is rejected with a specific message
-- [ ] The discounted total, not the original, is the amount charged
+**Acceptance criteria:**
+- [ ] Given a request, when it completes, then one correlation ID appears on every log line for it.
+- [ ] Given log fixtures containing tokens, PNRs, and emails, when written, then all three are redacted.
+- [ ] Given a synthetic failure, when health checks evaluate it, then the alert fires (NFR-24).
+- [ ] Given the metrics endpoint, when requested from the public port, then it is unreachable.
 
 ---
 
-## Epic 3 — Payment
+## Epic EP2 · Accounts & Authentication
 
-### US-09 · Pay my way
-> As a **Passenger**
-> I want to pay by card, digital wallet, or net banking
-> So that I can use the method I already trust
+### US-B1 · Register with OTP
 
-- **Priority:** P0 · **Covers:** FR-11
+> As a **guest**, I want to register with my email or phone using an OTP, so that my account is verified and my bookings are tied to me.
 
-**AC:**
-- [ ] At least cards and one wallet provider are available at launch
-- [ ] Saved payment methods are tokenized — no raw card data is ever stored
-- [ ] The selected currency and amount are shown before I confirm
+- **Priority:** P0 · **Estimate:** 16 SP · **Covers:** UC-01, FR-27, NFR-18
+- **Value:** Owned bookings and attributable actions — the base for everything personal.
 
-### US-10 · Get confirmed only when payment really succeeded
-> As a **Passenger**
-> I want my booking confirmed only after the payment provider confirms the charge
-> So that I never hold a ticket that wasn't paid for
+**Acceptance criteria:**
+- [ ] Given a valid unregistered email, when the form and correct OTP are submitted, then the account activates with role `PASSENGER` and the user is directed to sign in (UC-01 AC).
+- [ ] Given an already-registered identifier, when submitted, then registration is rejected with a clear message and **no new account row** is created.
+- [ ] Given an expired OTP, when submitted, then it is rejected, a new one can be requested, and the account stays inactive.
+- [ ] Given a public-endpoint attempt to create `OPERATOR`/`ADMIN`, when processed, then it returns 403 and no privileged account exists.
+- [ ] Given a rate-limit burst, when the threshold is exceeded, then 429 is returned and **no OTP is sent**.
+- [ ] Given the OTP provider is down, when registration is attempted, then no half-activated account can sign in.
 
-- **Priority:** P0 · **Covers:** FR-12 · **Guarantee:** ADR-008
+### US-B2 · Sign in with short-lived JWT and rotating refresh
 
-**AC:**
-- [ ] The booking remains `PENDING` until a signature-verified webhook arrives
-- [ ] A client-reported success, or a spoofed webhook signature, never confirms a booking
-- [ ] A duplicate webhook for the same event changes state exactly once
-- [ ] I receive a confirmation notification within 30 seconds of provider confirmation
+> As a **returning user**, I want a secure session that survives routine use but can be revoked instantly, so that my account stays protected without constant re-login.
 
-### US-11 · Recover from a failed payment
-> As a **Passenger**
-> I want clear feedback and a retry option when payment fails
-> So that I don't lose my seat or my booking over a transient error
+- **Priority:** P0 · **Estimate:** 16 SP · **Covers:** UC-02, FR-27, NFR-15, ADR-006
+- **Value:** Session security for every passenger and privileged action.
 
-- **Priority:** P0 · **Covers:** FR-13
+**Acceptance criteria:**
+- [ ] Given correct credentials, when login runs, then a short-lived access token and a rotating refresh cookie are issued (UC-02 AC).
+- [ ] Given the refresh cookie, when its attributes are inspected, then it is `__Host-` + `Secure; HttpOnly; SameSite=Strict`; the login body never contains a refresh token.
+- [ ] Given a rotated-out refresh token is replayed, when `/auth/refresh` is called, then the whole session family is revoked → 401.
+- [ ] Given an unknown user and a wrong password, when compared, then response body and timing are identical (no enumeration).
+- [ ] Given logout, when the token is reused, then it returns 401.
+- [ ] Given a token expiry mid-session, when the client refreshes silently (one shared in-flight call), then the user never loses the page.
 
-**AC:**
-- [ ] A declined or timed-out payment shows a specific, non-technical reason
-- [ ] I can retry within the hold window without re-entering journey details
-- [ ] A failed attempt never double-charges — retries reuse the same idempotency key
-- [ ] Given my payment succeeded but confirmation is delayed, when I refresh, then my booking resolves to `CONFIRMED` or `PENDING` — never duplicated
+### US-B3 · Role-based access control and MFA
 
-### US-12 · Get an expense-ready invoice
-> As a **Business Traveler**
-> I want a tax-compliant invoice for each booking
-> So that I can expense it without manual work
+> As an **administrator**, I want privileged actions gated behind MFA and every route deny-by-default, so that a leaked password alone can never expose the platform.
 
-- **Priority:** P1 · **Covers:** FR-15
+- **Priority:** P0 · **Estimate:** 16 SP · **Covers:** UC-02 A1/A3, UC-08 preconditions, NFR-16, SEC-02/03
+- **Value:** Security posture for operator/admin surfaces — a launch gate, not a hardening nicety.
 
-**AC:**
-- [ ] An invoice is available once the booking is `CONFIRMED`
-- [ ] It contains the tax identifier, fare breakdown, and amount paid
-- [ ] It is downloadable as PDF from booking history
+**Acceptance criteria:**
+- [ ] Given an unknown or missing role claim, when authorization runs, then access is denied by default — fail-closed, never fail-open (UC-02 A3).
+- [ ] Given the route × role matrix, when executed as tests in CI, then every cell returns the expected status; a new unguarded route fails CI.
+- [ ] Given an `OPERATOR` login without a valid MFA code, when submitted, then 401 with no token; a wrong code gives a uniform error (no oracle).
+- [ ] Given an `ADMIN` login with MFA, when it succeeds, then an audit row records the privileged sign-in (BR-33).
+- [ ] Given a passenger calls any `/admin/*` endpoint, when authorization runs, then 403 FORBIDDEN.
 
 ---
 
-## Epic 4 — Ticketing
+## Epic EP3 · Search & Discovery
 
-### US-13 · Board with a QR ticket
-> As a **Passenger**
-> I want a scannable QR e-ticket
-> So that I can board without a printed copy
+### US-C1 · Search for a train
 
-- **Priority:** P0 · **Covers:** FR-16
+> As a **guest**, I want to search trains by origin, destination, and date without logging in, so that I can find a journey before committing to anything.
 
-**AC:**
-- [ ] The QR payload is cryptographically signed and carries an expiry
-- [ ] Tampering with the payload causes verification to fail
-- [ ] The ticket displays PNR, journey details, passenger name, carriage, and seat
-- [ ] A cancelled or expired ticket fails validation
+- **Priority:** P0 · **Estimate:** 13 SP · **Covers:** UC-03, FR-01, FR-02, NFR-01/08
+- **Value:** Top of the funnel — the entry point of the core loop; friction here costs every downstream conversion.
 
-### US-14 · Receive my ticket where I need it
-> As a **Passenger**
-> I want my ticket sent by email and SMS
-> So that I can retrieve it even without data connectivity at the station
+**Acceptance criteria:**
+- [ ] Given origin, destination, and date, when searched, then matching trains return within 500 ms (p95) with seat counts and the flat fare (UC-03 AC).
+- [ ] Given an unauthenticated guest, when they search, then no login prompt appears.
+- [ ] Given out-of-window dates, flex > ±3, or an unknown station, when submitted, then each returns a typed 400.
+- [ ] Given results, when sorted by time/duration/fare, then the sort persists in the URL and a pasted URL reproduces identical results.
+- [ ] Given no matches, when results are empty, then a clear message with alternate dates is shown.
+- [ ] Given the payment subsystem is down, when the guest searches, then search still works (NFR-08).
 
-- **Priority:** P0 · **Covers:** FR-17
+### US-C2 · Availability and seat-map reads
 
-**AC:**
-- [ ] Ticket delivery triggers within 30 seconds of confirmation
-- [ ] Both channels receive the same PNR and a retrievable ticket link
-- [ ] Delivery failure retries without blocking the booking
+> As a **passenger**, I want to see which seats are actually free, so that I can choose where I sit before I pay.
 
-### US-15 · Book for a group
-> As a **Passenger**
-> I want a single ticket code covering my whole group
-> So that we can board together without coordinating individual codes
+- **Priority:** P0 · **Estimate:** 11 SP · **Covers:** UC-03 A4, FR-02, FR-03, NFR-10/12
+- **Value:** Availability truth converts browsers into buyers — and never oversells.
 
-- **Priority:** P1 · **Covers:** FR-18
+**Acceptance criteria:**
+- [ ] Given any query sequence, when availability is read, then the count is never negative and counts `ACTIVE` claims only (NFR-10).
+- [ ] Given a hold that has expired, when the seat map is read, then the seat reads as free (lazy expiry).
+- [ ] Given an unknown schedule id, when read, then 404 with a typed code.
+- [ ] Given the availability query plan at 1 M rows, when inspected, then an index is used — no seq scan on `seat_claims`.
+- [ ] Given route suggestions, when typed, then ranked matches return within budget *(P1)*.
 
-**AC:**
-- [ ] One QR encodes all group members with a headcount
-- [ ] Reducing the group size through cancellation reissues a valid code
-- [ ] Validation accepts the group code exactly once per passenger count
+### US-C3 · Fare transparency
 
----
+> As a **passenger**, I want the all-inclusive price before I pay, so that there are no surprises at checkout or on my statement.
 
-## Epic 5 — Cancellation, Refund & Rescheduling
+- **Priority:** P0 · **Estimate:** 8 SP · **Covers:** UC-03 step 3, FR-04, INV-M01, NFR-28
+- **Value:** Price trust — displayed total is the charged total, which removes a whole class of disputes.
 
-### US-16 · Cancel my booking
-> As a **Passenger**
-> I want to cancel online up to a cutoff time
-> So that I don't have to visit a counter when my plans change
+**Acceptance criteria:**
+- [ ] Given search results and checkout, when rendered, then the amount comes from the server as integer minor units — no floats (INV-M01).
+- [ ] Given client code, when fare arithmetic is attempted, then lint/arch checks fail the build.
+- [ ] Given the checkout screen and the payment request, when compared, then the totals are exactly equal (end-to-end test).
+- [ ] Given payment submission, when reviewed, then every line item was already visible before it (no post-payment fees).
 
-- **Priority:** P0 · **Covers:** FR-19
+### US-C4 · Read-through availability cache *(gated)*
 
-**AC:**
-- [ ] Cancellation is offered until the configured cutoff before departure
-- [ ] After cutoff, cancellation is blocked with the reason and cutoff time shown
-- [ ] Cancelling immediately frees the seat for other passengers
-- [ ] The booking moves to `CANCELLED` and cannot be cancelled twice
+> As a **passenger**, I want search to stay fast at peak, so that I am not stuck staring at a spinner while others buy my seat.
 
-### US-17 · Know my refund before I confirm
-> As a **Passenger**
-> I want to see the exact refund amount before confirming cancellation
-> So that I can decide whether cancelling is worth it
+- **Priority:** P2 · **Estimate:** 5 SP · **Trigger:** p95 `/search` > 500 ms recorded in a production-like load test · **Covers:** ADR-011 (amended), NFR-12
+- **Value:** Performance lever only — never a correctness dependency; building it early is waste.
 
-- **Priority:** P0 · **Covers:** FR-20
-
-**AC:**
-- [ ] The refund preview is computed from the applicable fare rule
-- [ ] Full, partial, and non-refundable outcomes are clearly distinguished
-- [ ] Confirming cancels exactly the amount previewed — no later reduction
-
-### US-18 · Track my refund
-> As a **Passenger**
-> I want confirmation when my refund has been issued and settles
-> So that I know when the money is coming back
-
-- **Priority:** P0 · **Covers:** FR-21
-
-**AC:**
-- [ ] Refunds return to the original payment method only
-- [ ] Expected settlement is 5–7 business days and stated in the confirmation
-- [ ] I am notified when the refund is issued and when it settles
-- [ ] A failed refund is retried and visible to support, not silently dropped
-
-### US-19 · Change my travel date
-> As a **Passenger**
-> I want to reschedule instead of cancel
-> So that I keep my booking when only the timing changes
-
-- **Priority:** P1 · **Covers:** FR-22
-
-**AC:**
-- [ ] Rescheduling shows any fare difference before I confirm
-- [ ] A higher fare charges the difference; a lower fare credits it per policy
-- [ ] The original seat claim is released atomically with the new one — never both, never neither
-
-### US-20 · Recover seats from unpaid bookings
-> As a **Station Operator**
-> I want expired checkouts released automatically
-> So that seats aren't held hostage by abandoned carts during peak demand
-
-- **Priority:** P0 · **Covers:** FR-23
-
-**AC:**
-- [ ] A `PENDING` booking older than 10 minutes is moved to `EXPIRED`
-- [ ] Its seat claims are released in the same transaction
-- [ ] Re-running the expiry job never affects a booking already `CONFIRMED`
-- [ ] Concurrent scheduler instances do not double-process a booking
-
-### US-21 · Refund passengers when we cancel a service
-> As a **Passenger**
-> I want an automatic full refund if the operator cancels my train
-> So that I'm not out of pocket for a disruption I didn't cause
-
-- **Priority:** P0 · **Covers:** FR-24
-
-**AC:**
-- [ ] Operator cancellation triggers a full refund without passenger action
-- [ ] Affected passengers are notified before departure time
-- [ ] Seats from cancelled services return to inventory
+**Acceptance criteria:**
+- [ ] Given a cache miss, when served, then the response falls through to Postgres and is identical.
+- [ ] Given the cache is stopped or flushed, when search runs, then responses are byte-identical (INV-S06).
+- [ ] Given the trigger metric, when it has not fired, then the story is **not started** (carried as P2).
 
 ---
 
-## Epic 6 — Notifications
+## Epic EP4 · Seat Selection
 
-### US-22 · Stay informed without checking manually
-> As a **Passenger**
-> I want timely alerts for confirmations, reminders, delays, and refunds
-> So that I don't miss my train or wonder what happened to my money
+### US-D1 · Interactive seat map and selection
 
-- **Priority:** P0 · **Covers:** FR-25
+> As a **passenger**, I want to pick an exact seat — or let the system assign one — so that my travel group sits together.
 
-**AC:**
-- [ ] Confirmation, ticket, and refund events are sent by email and SMS; reminders at 24 h and 2 h
-- [ ] Delay and disruption alerts reach affected passengers only
-- [ ] Each notification fires exactly once per event — no duplicates on retry
-- [ ] Notifications arrive even if the provider was temporarily down (queued, then delivered)
+- **Priority:** P0 · **Estimate:** 13 SP · **Covers:** UC-04 main flow/A1/A2, FR-03, FR-07, NFR-22
+- **Value:** Seat choice is the primary purchase driver; this is where browsing becomes intent.
 
-### US-23 · Control what I'm notified about
-> As a **Passenger**
-> I want to toggle notification channels
-> So that I'm not contacted in ways I don't want
+**Acceptance criteria:**
+- [ ] Given the seat map, when rendered, then occupied seats are visually distinct and non-selectable; five states shown (available/held/selected/sold/unsellable).
+- [ ] Given keyboard-only input, when navigating, then `role="grid"` works with per-seat labels ("Coach A, seat 12, available") and axe is clean (NFR-20).
+- [ ] Given auto-assignment, when run 100× against a partially sold map, then zero occupied or nonexistent seats are ever picked (BR-08).
+- [ ] Given two passengers race for one seat, when both submit, then exactly one succeeds and the other gets `409 SEAT_UNAVAILABLE` with a refreshed map (BR-18).
+- [ ] Given any single seat interaction, when measured, then response ≤ 100 ms.
+- [ ] Given search results, when proceeding to seat selection, then the standard booking is completable in ≤ 3 interactions (NFR-22).
 
-- **Priority:** P1 · **Covers:** FR-26
+### US-D2 · Hold countdown and conflict recovery
 
-**AC:**
-- [ ] I can enable/disable email, SMS, and push independently
-- [ ] Booking confirmations cannot be fully disabled (transactional minimum)
-- [ ] Preferences take effect on the next event without re-login
+> As a **passenger**, I want to see how long my seat is held and recover calmly if I lose a race, so that checkout never feels like a trap.
 
----
+- **Priority:** P0 · **Estimate:** 11 SP · **Covers:** UC-04 A2/A3/A4, FR-06
+- **Value:** Protects the payment step — the last metres before revenue.
 
-## Epic 7 — Accounts & Profile
+**Acceptance criteria:**
+- [ ] Given the server-provided `expiresAt`, when the countdown renders, then it is never derived from the local clock — ±5 min skew changes nothing (RC-12).
+- [ ] Given under 60 seconds remain, when rendered, then urgency styling appears with a polite `aria-live` announcement.
+- [ ] Given a `409 SEAT_UNAVAILABLE`, when received, then the user sees "seat taken", the map refreshes, and **no client retry ever fires on a 409** (asserted).
+- [ ] Given the hold expires, when the user is on checkout, then an expired view with a one-click re-search appears — no error boundary, no console error (UC-04 A3).
 
-### US-24 · Register and sign in securely
-> As a **Passenger**
-> I want to register with my email or phone using OTP
-> So that my account is verified and my bookings are tied to me
+### US-D3 · Soft holds for instant feedback *(gated)*
 
-- **Priority:** P0 · **Covers:** FR-27
+> As a **passenger**, I want the seat map to reflect my selection instantly, so that I trust the system while I type my payment details.
 
-**AC:**
-- [ ] Registration requires a verified OTP sent to the provided email or phone
-- [ ] Duplicate accounts on the same email/phone are rejected with a sign-in hint
-- [ ] Sessions expire; I can log out and revoke other sessions
-- [ ] Operator and admin accounts additionally require MFA (NFR-16)
+- **Priority:** P2 · **Estimate:** 3 SP · **Trigger:** seat-conflict rate > 2 % of booking attempts in load test · **Covers:** ADR-011 (as amended)
+- **Value:** UX optimisation layered over the database guarantee — never a substitute for it.
 
-### US-25 · Rebook without retyping
-> As a **Frequent Commuter**
-> I want saved passengers and my booking history with one-tap rebook
-> So that my routine journey takes seconds, not minutes
-
-- **Priority:** P1 · **Covers:** FR-28
-
-**AC:**
-- [ ] Saved passenger details prefill at checkout
-- [ ] Booking history lists past and upcoming journeys with status
-- [ ] Rebook pre-populates the same route, date, class, and passengers
-- [ ] I can only see my own bookings; other passengers' bookings are never exposed
-
-### US-26 · Delete my account
-> As a **Passenger**
-> I want to delete my account and personal data
-> So that my data isn't retained longer than I want
-
-- **Priority:** P1 · **Covers:** FR-29
-
-**AC:**
-- [ ] Deletion removes personal data subject to documented legal retention
-- [ ] Upcoming bookings are flagged before deletion proceeds
-- [ ] After deletion, the old credentials can no longer authenticate
-- [ ] The deletion is recorded in the audit log without exposing the deleted data
+**Acceptance criteria:**
+- [ ] Given the booking transaction, when it commits, then the hold key is written **after** commit only; a crash before commit leaves no key.
+- [ ] Given the KV store is flushed, when booking runs, then correctness is unaffected (INV-S06).
+- [ ] Given another user, when they attempt release, then the ownership-scoped key cannot be released by them.
 
 ---
 
-## Epic 8 — Admin & Operations
+## Epic EP5 · Booking
 
-### US-27 · See how the business is doing right now
-> As an **Administrator**
-> I want a live dashboard of sales, revenue, occupancy, and cancellations
-> So that I can act on problems the same day instead of next month
+### US-E1 · Create a booking atomically
 
-- **Priority:** P0 · **Covers:** FR-30
+> As a **passenger**, I want one transaction to create my booking and hold my seats, so that I get a PNR with no partial states or orphaned holds.
 
-**AC:**
-- [ ] Shows today/week/month sales, net revenue, occupancy %, cancellation rate, payment success rate
-- [ ] Channel split is broken out (web, mobile, kiosk, API)
-- [ ] Data is no more than 5 minutes stale
-- [ ] Values are filterable by date range and route
+- **Priority:** P0 · **Estimate:** 16 SP · **Covers:** UC-05 main flow/A1/A2/A4/A5, FR-05, FR-08, FR-09, FR-14
+- **Value:** The transaction everything else money-related hangs off — correctness here is the product.
 
-### US-28 · Resolve a passenger's problem quickly
-> As a **Support Agent**
-> I want to look up any booking by PNR, name, or payment reference
-> So that I can answer a call without transferring the passenger
+**Acceptance criteria:**
+- [ ] Given a valid booking request, when the transaction commits, then `bookings → seat_claims → outbox` land together, with **no network I/O inside the transaction** (arch test, INV-G01).
+- [ ] Given a seat conflict (`23505`), when mapped, then the caller receives `409 SEAT_UNAVAILABLE` with no SQLSTATE/SQL text leaked, and is **never retried server-side** (ADR-004).
+- [ ] Given the same `Idempotency-Key` and payload, when replayed, then the original booking and **same PNR** return — no second row (INV-G05).
+- [ ] Given the same key with a *different* payload, when submitted, then `409 IDEMPOTENCY_KEY_REUSED` and zero rows written.
+- [ ] Given a request exceeding `MAX_SEATS_PER_BOOKING`, when validated, then it is rejected before any insert (FR-09).
+- [ ] Given a foreign PNR, when read, then the response is **404, never 403**, and discloses nothing (INV-G04).
 
-- **Priority:** P0 · **Covers:** FR-31
+### US-E2 · Prove the no-double-booking guarantee
 
-**AC:**
-- [ ] Search returns booking status, payment status, passengers, and seat claims
-- [ ] Full booking history and all state transitions are visible
-- [ ] Access is logged in the audit log
-- [ ] A passenger's personal data is only visible to authorized roles
+> As a **passenger**, I want the platform to prove — on every merge — that a seat can never be sold twice, so that the guarantee is a fact, not a hope.
 
-### US-29 · Adjust seat inventory
-> As a **Station Operator**
-> I want to change capacity or release seats for a specific run
-> So that I can handle maintenance allocations and overbooking cases
+- **Priority:** P0 · **Estimate:** 13 SP · **Covers:** UC-05 A1/A2, FR-08, NFR-09/12, ADR-003/004
+- **Value:** This story *is* goal G2 — the reason to choose this platform over a counter.
 
-- **Priority:** P0 · **Covers:** FR-32
+**Acceptance criteria:**
+- [ ] Given 200 concurrent claims for one seat, when they race, then exactly **1 wins** and 199 receive `23505` (CI, required for merge).
+- [ ] Given the losing attempts, when the dust settles, then row counts equal pre-race counts plus the single winner — zero orphan claims (INV-S05).
+- [ ] Given parallel replays of one `Idempotency-Key`, when run, then exactly one booking and one PNR exist (V9-style).
+- [ ] Given the cache layer stopped or flushed, when the suite runs, then it stays green (INV-S06).
+- [ ] When the suite finishes, then `deadlocks_total = 0` is asserted.
 
-**AC:**
-- [ ] Capacity can be increased or decreased per train, date, and class
-- [ ] Capacity can never be set below the number of active seat claims
-- [ ] Changes take effect on the next search read without redeploying
-- [ ] Every change is recorded in the audit log with before/after values
+### US-E3 · Release seats from unpaid bookings
 
-### US-30 · Manage fares and promotions
-> As an **Administrator**
-> I want to create and retire fare rules and promo codes
-> So that pricing reflects demand and campaigns without a code release
+> As a **passenger**, I want abandoned checkouts to free their seats automatically, so that inventory is never stranded while I browse alternatives.
 
-- **Priority:** P1 · **Covers:** FR-33
+- **Priority:** P0 · **Estimate:** 11 SP · **Covers:** UC-05 A3, FR-23, RC-12
+- **Value:** Inventory availability directly gates sellable revenue at peak.
 
-**AC:**
-- [ ] Rules have explicit validity windows and a priority order
-- [ ] A rule can be activated, edited, and retired without deleting history
-- [ ] Retiring a rule affects only future bookings — confirmed bookings keep their fare
-- [ ] Rule changes are audited
+**Acceptance criteria:**
+- [ ] Given a `PENDING` booking past `expires_at`, when any read touches it, then it reads as `EXPIRED` with claims released atomically — never one without the other.
+- [ ] Given expiry, when computed, then `now()` comes from the **database clock**, immune to function clock skew (RC-12).
+- [ ] Given two concurrent scheduler instances, when both sweep, then each booking expires **exactly once** (V7-style).
+- [ ] Given a `CONFIRMED` booking, when the sweep runs (even repeatedly), then it is never touched.
+- [ ] Given the platform's minimum cron interval, when verified, then it cannot exceed the 10-minute hold window (risk MVP-02 closed).
 
-### US-31 · Issue a refund on a passenger's behalf
-> As a **Support Agent**
-> I want to initiate and approve refunds under role-based controls
-> So that genuine complaints are resolved without waiting for a manager
+### US-E4 · Checkout and booking self-service
 
-- **Priority:** P0 · **Covers:** FR-34
+> As a **passenger**, I want a simple checkout and a history of my own bookings, so that I can confirm what I bought without contacting support.
 
-**AC:**
-- [ ] Refund amount and reason are recorded before submission
-- [ ] Amounts above a threshold require a second approver (segregation of duties)
-- [ ] Operator-initiated cancellations trigger a full refund automatically
-- [ ] Duplicate refund attempts are rejected by idempotency key
+- **Priority:** P0 · **Estimate:** 11 SP · **Covers:** UC-05 step 1, PRD M3 (view own bookings), NFR-22, FR-28 (history)
+- **Value:** Closes the loop post-purchase; deflects the single most common support question ("what did I book?").
 
-### US-32 · Export reports for finance
-> As an **Administrator**
-> I want scheduled CSV/PDF exports of sales and refunds
-> So that reconciliation doesn't depend on manual screenshots
+**Acceptance criteria:**
+- [ ] Given the checkout page, when rendered, then journey, per-traveller detail fields, and the **server** total appear — no client-side price math.
+- [ ] Given a timed-out submit, when retried, then the same `Idempotency-Key` is reused → exactly one booking, same PNR.
+- [ ] Given `409 IDEMPOTENCY_KEY_REUSED`, when received, then the client refetches — it never silently re-submits.
+- [ ] Given the history page, when paginated, then the URL survives a hard reload and shows **only the caller's** bookings.
+- [ ] Given a foreign PNR in the URL, when opened, then a not-found page renders — never a retry loop, never another user's data.
 
-- **Priority:** P1 · **Covers:** FR-35
+---
 
-**AC:**
-- [ ] Reports export as CSV and PDF for a chosen date range
-- [ ] Totals reconcile with the payment ledger for the same period
-- [ ] Exports are generated asynchronously for large ranges
-- [ ] Access is restricted to authorized roles
+## Epic EP6 · Payment
 
-### US-33 · Prove who changed what
-> As an **Administrator**
-> I want an immutable audit log of all administrative actions
-> So that disputes and compliance reviews can be answered factually
+### US-F1 · Pay through the provider port
 
-- **Priority:** P0 · **Covers:** FR-36
+> As a **passenger**, I want to pay with the method I already trust, so that checkout finishes without handing my card details to a new party.
 
-**AC:**
-- [ ] Every admin action records actor, timestamp, target, and before/after values
-- [ ] Entries cannot be edited or deleted through the application
-- [ ] Log entries are filterable by actor, action, and date
-- [ ] Viewing the log is itself an audited action
+- **Priority:** P0 · **Estimate:** 16 SP · **Covers:** UC-06 preconditions/steps 1–3, FR-11, FR-14, ADR-008, NFR-13
+- **Value:** Revenue capture — and the adapter keeps provider decision Q3 from blocking development.
+
+**Acceptance criteria:**
+- [ ] Given the payment port, when tested against the mock adapter, then the domain has zero imports from the adapter file (arch test).
+- [ ] Given `POST /bookings/{pnr}/pay`, when called, then it returns `202 {status: PENDING}` and the booking state does not change (FR-12 precondition).
+- [ ] Given a client-reported "success", when received, then nothing confirms — only the webhook does (BR-19).
+- [ ] Given the payment page, when inspected, then **no card input elements exist in our DOM** — hosted fields/redirect only (NFR-13).
+- [ ] Given the displayed amount and the charge, when compared, then they are exactly equal (FR-04 chain).
+- [ ] Given a foreign PNR or an expired hold, when paying, then 404 and 409 respectively.
+
+### US-F2 · Confirm only on a verified webhook
+
+> As a **passenger**, I want my booking confirmed only when the provider has really charged me, so that I never hold a ticket that wasn't paid for.
+
+- **Priority:** P0 · **Estimate:** 16 SP · **Covers:** UC-06 steps 4–7/A3/A4, FR-12, ADR-008, BR-15/30
+- **Value:** The money-truth boundary — the single most security-sensitive story in the MVP.
+
+**Acceptance criteria:**
+- [ ] Given a forged or missing webhook signature, when received, then `401` with **zero state change** (asserted).
+- [ ] Given the raw body, when verified, then the handler reads it *before* signature verification (constant-time compare).
+- [ ] Given the same `event_id` delivered twice, when processed, then `200` + no-op: one confirmation, one outbox row (BR-30).
+- [ ] Given a verified success webhook, when processed, then `PENDING → CONFIRMED`, payment recorded, and one outbox message commit in **one** transaction.
+- [ ] Given an amount/currency mismatch against the payments row, when verified, then the event is rejected and alerted.
+- [ ] Given a successful webhook for an `EXPIRED` booking, when processed, then confirmation is refused and captured money is automatically returned (BR-15, Q8).
+- [ ] Given a late webhook after expiry (V6), when run, then expiry always wins — never a confirmed booking.
+
+### US-F3 · Recover from failed payments
+
+> As a **passenger**, I want clear feedback and a safe retry when payment fails, so that a transient error doesn't cost me my seat.
+
+- **Priority:** P0 · **Estimate:** 11 SP · **Covers:** UC-06 A1/A2/A5/A6, FR-13, NFR-08
+- **Value:** Payment success rate is revenue — every recovered decline is money (goal G3).
+
+**Acceptance criteria:**
+- [ ] Given a declined card, when shown, then the booking remains `PENDING` with seats held, and a non-technical reason is displayed (BR-22).
+- [ ] Given a retry, when submitted, then it reuses the same idempotency key → **exactly one charge** ever exists (INV-M03).
+- [ ] Given the payment status page, when polling, then backoff runs 2 s → 10 s, stops on terminal status, and cancels on unmount (zero requests after).
+- [ ] Given any UI state, when `CONFIRMED` is shown, then it came from a server read — never from a client callback (BR-19).
+- [ ] Given a gateway outage, when checkout runs, then a clear retry message appears while search stays available (NFR-08).
+- [ ] Given a timeout followed by a refresh, when state resolves, then it is `CONFIRMED` or `PENDING` — never duplicated.
+
+---
+
+## Epic EP7 · Email Confirmation
+
+### US-G1 · Outbox-driven confirmation email
+
+> As a **passenger**, I want a confirmation email with my PNR and journey details the moment my booking is confirmed, so that I have proof of purchase I can retrieve offline.
+
+- **Priority:** P0 · **Estimate:** 13 SP · **Covers:** UC-07 main flow/A3/A4, FR-17 (email), FR-25 (confirmation), FR-28 (history), ADR-005
+- **Value:** Proof of purchase; the outbox pattern also closes readiness risk PRR-01.
+
+**Acceptance criteria:**
+- [ ] Given a booking transitions to `CONFIRMED`, when its transaction commits, then the outbox row commits **in the same transaction** (INV-G01).
+- [ ] Given a rolled-back booking, when the rollback completes, then no outbox row and no email exist.
+- [ ] Given pending rows, when two dispatchers run concurrently, then zero rows are processed twice (`FOR UPDATE SKIP LOCKED`).
+- [ ] Given a send, when completed, then `processed_at` is set exactly once and failures increment `attempts`/`last_error`.
+- [ ] Given a confirmed booking, when the email arrives, then it contains PNR, journey, seats, and amount paid — and the booking is visible in history (FR-17, FR-28).
+
+### US-G2 · Delivery resilience and backlog alerting
+
+> As the **team on call**, I want every confirmation eventually delivered or alerting, so that passengers never silently lose their proof of purchase.
+
+- **Priority:** P0 · **Estimate:** 8 SP · **Covers:** UC-07 A1/A2/A5, PRR-01
+- **Value:** Converts a known production risk (outbox never consumed) into the product's own email pipeline.
+
+**Acceptance criteria:**
+- [ ] Given a transient provider failure, when the next tick runs, then the email retries until delivered with attempts recorded.
+- [ ] Given the same outbox event redelivered 3×, when consumed, then the passenger receives **one** email (dedupe on `event_id`).
+- [ ] Given the oldest unprocessed row over threshold, when health evaluates it, then an alert fires **before** passengers report missing confirmations.
+- [ ] Given a bounced address, when recorded, then the failure sits on the row and the booking stays `CONFIRMED` — email is delivery, not truth.
+
+---
+
+## Epic EP8 · Operator Management
+
+### US-H1 · Maintain trains, schedules, and seat maps
+
+> As a **station operator**, I want to create and update trains, schedules, and seat maps through the console, so that inventory goes on sale without engineering involvement.
+
+- **Priority:** P0 · **Estimate:** 16 SP · **Covers:** UC-08 main flow 2–3/A5, FR-37 (new), Q1
+- **Value:** Removes the operator tooling gap — without this the system is only sellable via database surgery.
+
+**Acceptance criteria:**
+- [ ] Given an MFA-completed operator, when they create or update a train schedule, then it becomes searchable immediately and an audit row is appended (UC-08 AC).
+- [ ] Given a seat map request over 100 seats, when validated, then it is rejected (mvp-scope constraint).
+- [ ] Given a run with `ACTIVE` claims, when an edit would remove a claimed seat, then the edit is refused with the claim count (UC-08 A5).
+- [ ] Given a `PASSENGER` or unauthenticated caller, when calling any `/admin/*` route, then 403 — default-deny (SEC-02/03).
+- [ ] Given an operator without MFA, when opening the console, then access is denied and no privileged session issues.
+- [ ] Given the same schedule payload re-synced, when applied twice, then no duplicate rows exist.
+
+### US-H2 · Adjust capacity safely
+
+> As a **station operator**, I want to raise or lower capacity for a specific run with confidence checks, so that maintenance allocations and overbooking cases are handled without breaking sold seats.
+
+- **Priority:** P0 · **Estimate:** 11 SP · **Covers:** UC-08 main flow 4/A1, FR-32, BR-16, INV-S04
+- **Value:** Protects inventory truth under human error — the one place capacity can be corrupted.
+
+**Acceptance criteria:**
+- [ ] Given capacity below the current `ACTIVE` claim count, when saved, then it is rejected with a message stating that count (BR-16).
+- [ ] Given a stale `version`, when saved, then 409 with **no write**; the UI shows a diff prompt, never a silent overwrite.
+- [ ] Given any attempt to drive `available` below zero, when executed (even via direct SQL), then the database refuses it (INV-S04).
+- [ ] Given a capacity change, when the next search runs, then the new count is visible without redeploy.
+- [ ] Given the inventory editor, when saving, then there is **no optimistic write** — the UI waits for server confirmation.
+
+### US-H3 · Booking lookup for support
+
+> As a **support handler**, I want to look up any booking by PNR, name, or payment reference, so that I can resolve an exception without transferring the passenger or paging an engineer.
+
+- **Priority:** P0 · **Estimate:** 8 SP · **Covers:** UC-08 main flow 5, FR-31, INV-G04
+- **Value:** Launch-day support capability — the operator surface that actually gets used daily.
+
+**Acceptance criteria:**
+- [ ] Given a PNR, passenger name, or payment reference, when searched, then status, payment state, passengers, and seat claims return.
+- [ ] Given any lookup, when executed, then an audit row records the access.
+- [ ] Given a PNR the role may not read, when rendered, then the UI shows **"not found", never "forbidden"** — no existence leak (INV-G04).
+- [ ] Given a `PASSENGER` caller, when calling the endpoint, then 403.
+
+### US-H4 · Immutable audit log
+
+> As an **administrator**, I want an append-only record of every administrative action, so that disputes and compliance reviews can be answered factually.
+
+- **Priority:** P0 · **Estimate:** 8 SP · **Covers:** UC-08 main flow 6/A6, FR-36, INV-G03
+- **Value:** The compliance backbone — cheap now, impossible to retrofit later.
+
+**Acceptance criteria:**
+- [ ] Given any admin mutation (trains, inventory, lookup), when it commits, then exactly one row records actor, action, target, timestamp, and before/after (redacted).
+- [ ] Given the application and the database role, when update/delete on `audit_logs` is attempted, then both are denied — no route, no SQL (INV-G03).
+- [ ] Given the audit viewer, when used, then entries filter by actor, action, and date, and **viewing the log is itself audited** *(viewer UI is P1)*.
+- [ ] Given the viewer UI, when inspected, then no edit or delete affordance exists.
+
+---
+
+## Epic EP9 · Release Readiness
+
+### US-I1 · Security baseline
+
+> As a **passenger**, I want my data and payments handled with launch-grade security, so that I can trust the platform with my money and identity.
+
+- **Priority:** P0 · **Estimate:** 16 SP · **Covers:** NFR-13/14/18, SEC-01/02/03, OWASP Top 10
+- **Value:** Non-negotiable launch gate — a breach ends the product, not just a sprint.
+
+**Acceptance criteria:**
+- [ ] Given a missing required env var, when the app boots, then it fails fast with a clear message — no silent defaults (SEC-01).
+- [ ] Given the repository, when the secret scanner runs in CI, then zero findings.
+- [ ] Given responses, when headers are checked, then TLS 1.3, HSTS, CSP, and `Referrer-Policy` are present; CORS rejects non-allowlisted origins.
+- [ ] Given bursts on auth, search, and booking routes, when limits are hit, then `429` + `Retry-After` return — and limits **survive a cold start** (shared storage, MVP-04).
+- [ ] Given logs, database, and outbox, when fixtures containing card-shaped data are scanned, then zero hits (NFR-13).
+- [ ] Given storage providers, when configured, then encryption at rest is verified with evidence (NFR-14).
+
+### US-I2 · Performance and load validation
+
+> As a **passenger at peak hour**, I want the platform to stay fast while thousands buy at the same time, so that I don't abandon a slow checkout.
+
+- **Priority:** P0 · **Estimate:** 11 SP · **Covers:** NFR-01/02/03/04
+- **Value:** Speed is conversion (G1, G4) — proven before launch, not after the first incident.
+
+**Acceptance criteria:**
+- [ ] Given a production-like load run, when measured, then search p95 ≤ 500 ms with evidence attached; a breach raises the NFR-01 alarm.
+- [ ] Given 10,000 concurrent users / 2,000 TPS, when sustained, then no degradation occurs (NFR-03).
+- [ ] Given the booking path under peak, when profiled, then `booking_tx p99 < 50 ms`, `deadlocks_total = 0`, `pool_waiting = 0`.
+- [ ] Given CI, when perf budgets run, then a regression fails the build (TTFB, no client waterfalls).
+- [ ] Given the race suite, when re-run at peak load, then it stays green.
+
+### US-I3 · Operability and release readiness
+
+> As the **team on call**, I want tested restores, a runbook, and live alerts, so that a 3 a.m. incident is a procedure, not a panic.
+
+- **Priority:** P0 · **Estimate:** 10 SP · **Covers:** NFR-05/06/24, PRD-01
+- **Value:** Keeps the 99.95 % and RTO/RPO promises (G5) believable.
+
+**Acceptance criteria:**
+- [ ] Given a real backup, when a restore into a scratch environment is executed, then it passes within RTO ≤ 15 min / RPO ≤ 1 min with timings recorded (PRD-01 closed).
+- [ ] Given each critical alert (booking errors, webhook failures, outbox backlog, pool saturation), when fired, then it links to a runbook section with diagnosis and action.
+- [ ] Given dashboards, when deployed, then panels and firing rules exist for all of the above and have been proven to fire.
+
+### US-I4 · Accessibility and responsive release pass
+
+> As a **passenger using a screen reader or a small phone**, I want the core journey to be fully usable, so that the product works for everyone, not just the majority.
+
+- **Priority:** P1 · **Estimate:** 3 SP · **Covers:** NFR-20/21
+- **Value:** Inclusive access is a launch requirement (NFR-20); the per-story ACs are P0, this sweep is the cross-cutting proof.
+
+**Acceptance criteria:**
+- [ ] Given every core route (search → seat map → checkout → booking detail), when axe runs in CI, then zero violations or documented waivers.
+- [ ] Given viewports at 360 px and 768 px, when core flows are exercised, then they complete without horizontal scroll or broken layout (NFR-21).
+- [ ] At release, then **no open P0/P1 accessibility defect** remains.
 
 ---
 
 ## Coverage matrix
 
-Every PRD FR maps to exactly one story — no gaps, no duplicates.
+Every MVP FR maps to at least one story; every story maps to a use case. Deferred FRs are listed beneath — they are **not** in this document by design (`prd.md` §6.2).
 
-| PRD | Story | PRD | Story | PRD | Story |
+| FR | Story | FR | Story | FR | Story |
 |---|---|---|---|---|---|
-| FR-01 | US-01 | FR-13 | US-11 | FR-25 | US-22 |
-| FR-02 | US-01, US-02 | FR-14 | US-04, US-11 | FR-26 | US-23 |
-| FR-03 | US-02 | FR-15 | US-12 | FR-27 | US-24 |
-| FR-04 | US-03 | FR-16 | US-13 | FR-28 | US-25 |
-| FR-05 | US-04 | FR-17 | US-14 | FR-29 | US-26 |
-| FR-06 | US-06 | FR-18 | US-15 | FR-30 | US-27 |
-| FR-07 | US-05 | FR-19 | US-16 | FR-31 | US-28 |
-| FR-08 | US-07 | FR-20 | US-17 | FR-32 | US-29 |
-| FR-09 | US-04 | FR-21 | US-18 | FR-33 | US-30 |
-| FR-10 | US-08 | FR-22 | US-19 | FR-34 | US-31 |
-| FR-11 | US-09 | FR-23 | US-20 | FR-35 | US-32 |
-| FR-12 | US-10 | FR-24 | US-21 | FR-36 | US-33 |
+| FR-01 | US-C1 | FR-11 | US-F1 | FR-27 | US-B1, US-B2 |
+| FR-02 | US-C1, US-C2 | FR-12 | US-F2 | FR-28 (history) | US-E4, US-G1 |
+| FR-03 | US-C2, US-D1 | FR-13 | US-F3 | FR-31 | US-H3 |
+| FR-04 | US-C3 | FR-14 | US-F1, US-E1, US-E2 | FR-32 | US-H2 |
+| FR-05 | US-E1 | FR-17 (email) | US-G1 | FR-36 | US-H4 |
+| FR-06 | US-D2, US-E3 | FR-23 | US-E3 | FR-37 | US-H1 |
+| FR-07 | US-D1 | FR-25 (confirmation) | US-G1, US-G2 | | |
+| FR-08 | US-E1, US-E2 | | | | |
+| FR-09 | US-E1 | | | | |
 
-**Non-functional coverage:** NFRs are not restated as stories. They are asserted as acceptance criteria where binding — NFR-09/12 in US-07, NFR-01 in US-01, NFR-16 in US-24, NFR-19 in US-26 — and the remainder live in `prd.md` §5 as testable system requirements.
+**NFR anchors:** NFR-01/03/04 → US-I2 · NFR-02 → US-F2 · NFR-05/06 → US-I3 · NFR-07 → US-E1, US-E2 · NFR-08 → US-C1, US-F3 · NFR-09/12 → US-A2, US-E2 · NFR-10 → US-A2, US-H2 · NFR-11 → US-A2 · NFR-13/14/18 → US-I1 · NFR-15/16 → US-B2, US-B3 · NFR-20/21 → US-D1, US-I4 · NFR-22 → US-D1, US-E4 · NFR-23/24 → US-A3, US-I3 · NFR-25 → US-A1 · NFR-28 → US-C3.
+
+**Deferred (Phase 2, `prd.md` §6.2) — no stories exist for these on purpose:** FR-10 promo codes · FR-15/27 invoices · FR-16/18 QR & group tickets · FR-19/20/22 cancellation & reschedule · FR-21/34 refunds · FR-24 operator-cancelled service · FR-25 (reminders/disruption) & FR-26 preferences · FR-28 (saved passengers, rebook) · FR-29 account deletion · FR-30 dashboard · FR-33 fare rules · FR-35 exports · NFR-17 · NFR-27.
+
+**P2 (gated, not scheduled):** US-C4 availability cache · US-D3 soft holds — triggers recorded on each story; a P2 whose trigger has not fired is carried, never started.
 
 ---
 
-## MVP cut line
+---
 
-| Priority | Stories |
-|---|---|
-| **P0 (MVP)** | US-01, 02, 03, 04, 05, 06, 07, 09, 10, 11, 13, 14, 16, 17, 18, 20, 21, 22, 24, 27, 28, 29, 31, 33 |
-| **P1 (Phase 2)** | US-08, 12, 15, 19, 23, 25, 26, 30, 32 |
+## Appendix · Story ID migration (legacy `US-xx` → current)
 
-No P2 stories — everything deferred beyond Phase 2 was placed out of scope in `prd.md` §7.
+Earlier drafts numbered stories `US-01`…`US-33`. Baseline documents written against that scheme — `domain-model.md`, `architecture.md`, `milestones.md` — still carry legacy references; this table keeps them traceable. Current IDs are `US-<epic-letter><n>` (e.g. `US-E1`), matching `docs/product-backlog.md`.
+
+| Legacy | Title (legacy) | Current home |
+|---|---|---|
+| US-01 | Find a train | US-C1 |
+| US-02 | Inspect seat availability | US-C2 |
+| US-03 | See the full price | US-C3 |
+| US-04 | Create a booking | US-E1 (creation) · US-E4 (checkout & history) |
+| US-05 | Choose my seat | US-D1 |
+| US-06 | Hold my seat while I pay | US-D2 (hold countdown) · US-E3 (release) |
+| US-07 | Never be sold a seat twice | US-E2 (proof) · US-A2 (invariant) |
+| US-09 | Pay my way | US-F1 |
+| US-10 | Get confirmed only when payment really succeeded | US-F2 |
+| US-11 | Recover from a failed payment | US-F3 |
+| US-14 | Receive my ticket where I need it | US-G1 — **email only**; SMS/wallet deferred (`prd.md` §6.2) |
+| US-15 | Book for a group | Multi-seat booking → US-E1 / US-D1; group codes deferred (FR-18) |
+| US-20 | Recover seats from unpaid bookings | US-E3 |
+| US-22 | Stay informed without checking manually | US-G2 — delivery + backlog alerting only; reminders/disruption deferred |
+| US-24 | Register and sign in securely | US-B1 · US-B2 · US-B3 |
+| US-28 | Resolve a passenger's problem quickly | US-H3 |
+| US-29 | Adjust seat inventory | US-H2 (capacity) · US-H1 (trains/schedules/seat maps — FR-37, new) |
+| US-33 | Prove who changed what | US-H4 |
+
+**Legacy → deferred (Phase 2, `prd.md` §6.2):** US-08 promo codes · US-12 invoices · US-13 QR tickets · US-16/17/18/21 cancellation & refunds · US-19 reschedule · US-23 notification prefs · US-25 rebook · US-26 account deletion · US-27 dashboard · US-30 fares & promos · US-31 operator refunds · US-32 report exports.
+
+**New in this revision (no legacy equivalent):** US-A1/A2/A3 foundation · US-C4 availability cache *(gated)* · US-D3 soft holds *(gated)* · US-H1 operator tooling (FR-37, resolves **Q1** ✅ *2026-12-12*) · US-I1…I4 release readiness.
+
+---
+
+*Companions: `docs/prd.md` v2.0 (requirements) · `docs/use-cases.md` v2.0 (flows + gherkin AC) · `docs/product-backlog.md` (epics → tasks → subtasks, estimates, dependencies, task-level DoD).*

@@ -5,6 +5,7 @@
 | **Status** | Living document |
 | **Baseline** | `PRD.md` v1.0 |
 | **Rule** | New decisions go into `ADRs.md`. Never contradict an accepted ADR without superseding it. |
+| **Scope** | ⚠️ A reduced MVP was announced on 2026-12-11. Nothing has been rewritten yet — see [`mvp-scope.md`](./mvp-scope.md) for the CUT/KEEP plan. |
 
 ## Index
 
@@ -13,6 +14,7 @@
 | [`prd.md`](./prd.md) | Requirements baseline: goals, roles, FRs, NFRs, MVP scope |
 | [`user-stories.md`](./user-stories.md) | 33 stories by epic, with acceptance criteria and FR coverage matrix |
 | [`ADRs.md`](./ADRs.md) | **Decision log — source of truth for "why"** |
+| [`mvp-scope.md`](./mvp-scope.md) | **Reduced-MVP scope + delta**: CUT/KEEP inventory, per-artifact impact, ADR supersession list, new serverless risks |
 | [`architecture.md`](./architecture.md) | **Mermaid diagrams**: context, container, component, request, booking, payment + scaling posture |
 | [`architecture-overview.md`](./architecture-overview.md) | Narrative: Clean Architecture layering, SOLID/DDD mapping, monorepo layout, deployment |
 | [`domain-model.md`](./domain-model.md) | Bounded contexts, aggregates, entities/value objects, domain events, invariants |
@@ -35,6 +37,7 @@
 | PRD | ✅ v1.0 (`prd.md`) |
 | User stories | ✅ v1 (`user-stories.md`) |
 | ADRs | ✅ v1 |
+| MVP scope & delta | 🟡 v1 (`mvp-scope.md`) — **PROPOSED; supersedes nothing yet until approved** |
 | Architecture overview | ✅ v1 |
 | Architecture diagrams | ✅ v1 (`architecture.md`) |
 | Domain model | ✅ v1 |
