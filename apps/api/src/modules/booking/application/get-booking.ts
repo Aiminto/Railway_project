@@ -1,5 +1,5 @@
-import { BookingNotFoundError } from '../domain/errors';
-import { BookingRecord, BookingRepository } from '../domain/ports';
+import { BookingNotFoundError } from '../domain/errors.ts';
+import { BookingRecord, BookingRepository } from '../domain/ports.ts';
 
 export interface GetBookingInput {
   pnr: string;

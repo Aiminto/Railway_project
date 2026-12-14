@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
-import { PrismaModule } from './shared/prisma/prisma.module';
-import { RedisModule } from './shared/redis/redis.module';
-import { CorrelationInterceptor } from './shared/http/correlation.interceptor';
-import { ErrorFilter } from './shared/http/error-filter';
-import { BookingModule } from './modules/booking/booking.module';
+import { PrismaModule } from './shared/prisma/prisma.module.ts';
+import { RedisModule } from './shared/redis/redis.module.ts';
+import { CorrelationInterceptor } from './shared/http/correlation.interceptor.ts';
+import { ErrorFilter } from './shared/http/error-filter.ts';
+import { BookingModule } from './modules/booking/booking.module.ts';
 
 /**
  * Root module. Feature modules are added here as they land (backend

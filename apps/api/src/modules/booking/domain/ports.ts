@@ -1,8 +1,8 @@
-import type { BookingPassengerRow } from './booking';
-import type { BookingStatus } from './booking-status';
-import type { FareBreakdown } from './fare';
-import type { OutboxEvent } from './events';
-import type { SeatCandidate, SeatRef, TravelClass } from './seat-claim';
+import type { BookingPassengerRow } from './booking.ts';
+import type { BookingStatus } from './booking-status.ts';
+import type { FareBreakdown } from './fare.ts';
+import type { OutboxEvent } from './events.ts';
+import type { SeatCandidate, SeatRef, TravelClass } from './seat-claim.ts';
 
 /** Persisted booking as the application layer sees it (mapped from rows). */
 export interface BookingRecord {

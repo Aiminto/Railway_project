@@ -1,5 +1,5 @@
-import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from '../../../shared/kernel/errors';
-import type { ErrorDetail } from '../../../shared/kernel/errors';
+import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from '../../../shared/kernel/errors.ts';
+import type { ErrorDetail } from '../../../shared/kernel/errors.ts';
 
 /** Booking-specific errors. All map onto api/openapi.yaml ErrorCodes. */
 

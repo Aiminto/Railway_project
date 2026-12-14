@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { RateLimitResult, RateLimiter } from '../http/rate-limit.guard';
-import { RedisService } from './redis.service';
+import { RateLimitResult, RateLimiter } from '../http/rate-limit.guard.ts';
+import { RedisService } from './redis.service.ts';
 
 /**
  * Redis-backed fixed-window limiter (concurrency.md §6.5: rate limit per IP

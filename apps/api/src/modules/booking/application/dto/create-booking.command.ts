@@ -1,4 +1,4 @@
-import type { FareType, SeatPreference } from '../../domain/seat-claim';
+import type { FareType, SeatPreference } from '../../domain/seat-claim.ts';
 
 /** Application-layer command: HTTP DTO → command (interface never leaks inward). */
 export interface PassengerCommand {

@@ -1,5 +1,5 @@
-import type { BookingStatus } from '../../domain/booking-status';
-import type { BookingRecord } from '../../domain/ports';
+import type { BookingStatus } from '../../domain/booking-status.ts';
+import type { BookingRecord } from '../../domain/ports.ts';
 
 /** `TicketStatus` (api/openapi.yaml) derived from the booking state. */
 export type TicketStatus = 'VALID' | 'USED' | 'EXPIRED' | 'CANCELLED';

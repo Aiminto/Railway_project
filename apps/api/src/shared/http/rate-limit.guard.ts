@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, Inject, Injectable, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
-import { RateLimitedError } from '../kernel/errors';
+import { RateLimitedError } from '../kernel/errors.ts';
 
 export const RATE_LIMIT_META = 'rateLimitOptions';
 

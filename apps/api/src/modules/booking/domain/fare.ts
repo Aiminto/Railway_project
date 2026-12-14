@@ -1,6 +1,6 @@
-import { allocateEvenly, allocateProportional, assertMinorUnits } from './money';
-import type { FareType } from './seat-claim';
-import type { TravelClass } from './seat-claim';
+import { allocateEvenly, allocateProportional, assertMinorUnits } from './money.ts';
+import type { FareType } from './seat-claim.ts';
+import type { TravelClass } from './seat-claim.ts';
 
 /** Matches api/openapi.yaml `FareBreakdown` (all-inclusive, BR-06/INV-M04). */
 export interface FareAdjustment {

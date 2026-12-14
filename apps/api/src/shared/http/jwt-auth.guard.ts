@@ -2,7 +2,7 @@ import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/commo
 import { createParamDecorator } from '@nestjs/common';
 import type { Request } from 'express';
 import jwt from 'jsonwebtoken';
-import { UnauthorizedError } from '../kernel/errors';
+import { UnauthorizedError } from '../kernel/errors.ts';
 
 /** Injected by BookingModule from loadEnv().jwtSecret. */
 export const JWT_SECRET = Symbol('JWT_SECRET');

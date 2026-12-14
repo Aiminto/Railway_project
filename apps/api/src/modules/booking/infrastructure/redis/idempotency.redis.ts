@@ -1,8 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { REDIS } from '../../../../shared/redis/redis.module';
-import { RedisService } from '../../../../shared/redis/redis.service';
-import { idemKey, TTL } from '../../../../shared/redis/key-schema';
-import { IdempotencyStore, StoredIdempotency } from '../../domain/ports';
+import { REDIS } from '../../../../shared/redis/redis.module.ts';
+import { RedisService } from '../../../../shared/redis/redis.service.ts';
+import { idemKey, TTL } from '../../../../shared/redis/key-schema.ts';
+import { IdempotencyStore, StoredIdempotency } from '../../domain/ports.ts';
 
 /**
  * Fast-path idempotency probe (concurrency.md §6.4).

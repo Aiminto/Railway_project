@@ -1,7 +1,7 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@nestjs/common';
 import type { Response } from 'express';
 import { randomUUID } from 'node:crypto';
-import { AppError, ErrorCode, RateLimitedError } from '../kernel/errors';
+import { AppError, ErrorCode, RateLimitedError } from '../kernel/errors.ts';
 
 const STATUS_DEFAULTS: Record<number, ErrorCode> = {
   400: 'VALIDATION_FAILED',

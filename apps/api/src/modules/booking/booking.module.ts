@@ -1,28 +1,28 @@
 import { Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { loadEnv } from '../../shared/config/env';
-import { JWT_SECRET, JwtAuthGuard } from '../../shared/http/jwt-auth.guard';
-import { RATE_LIMITER, RateLimitGuard, RateLimiter } from '../../shared/http/rate-limit.guard';
-import { RedisModule, REDIS } from '../../shared/redis/redis.module';
-import { RedisService } from '../../shared/redis/redis.service';
-import { RedisRateLimiter } from '../../shared/redis/rate-limiter.redis';
-import { PrismaModule } from '../../shared/prisma/prisma.module';
-import { BookSeat } from './application/book-seat';
-import { GetBooking } from './application/get-booking';
-import { ListBookings } from './application/list-bookings';
-import { ExpireBookings } from './application/expire-bookings';
-import { PrismaBookingRepository } from './infrastructure/prisma/booking.repository.prisma';
-import { PrismaSeatCatalog } from './infrastructure/prisma/seat-catalog.prisma';
-import { PrismaScheduleReader } from './infrastructure/prisma/schedule.reader.prisma';
-import { RedisHoldCache } from './infrastructure/redis/hold-cache.redis';
-import { RedisIdempotencyStore } from './infrastructure/redis/idempotency.redis';
+import { loadEnv } from '../../shared/config/env.ts';
+import { JWT_SECRET, JwtAuthGuard } from '../../shared/http/jwt-auth.guard.ts';
+import { RATE_LIMITER, RateLimitGuard, RateLimiter } from '../../shared/http/rate-limit.guard.ts';
+import { RedisModule, REDIS } from '../../shared/redis/redis.module.ts';
+import { RedisService } from '../../shared/redis/redis.service.ts';
+import { RedisRateLimiter } from '../../shared/redis/rate-limiter.redis.ts';
+import { PrismaModule } from '../../shared/prisma/prisma.module.ts';
+import { BookSeat } from './application/book-seat.ts';
+import { GetBooking } from './application/get-booking.ts';
+import { ListBookings } from './application/list-bookings.ts';
+import { ExpireBookings } from './application/expire-bookings.ts';
+import { PrismaBookingRepository } from './infrastructure/prisma/booking.repository.prisma.ts';
+import { PrismaSeatCatalog } from './infrastructure/prisma/seat-catalog.prisma.ts';
+import { PrismaScheduleReader } from './infrastructure/prisma/schedule.reader.prisma.ts';
+import { RedisHoldCache } from './infrastructure/redis/hold-cache.redis.ts';
+import { RedisIdempotencyStore } from './infrastructure/redis/idempotency.redis.ts';
 import {
   BOOKING_REPOSITORY,
   HOLD_CACHE,
   IDEMPOTENCY_STORE,
   SCHEDULE_READER,
   SEAT_CATALOG,
-} from './domain/ports';
-import { BookingController } from './interface/booking.controller';
+} from './domain/ports.ts';
+import { BookingController } from './interface/booking.controller.ts';
 
 /** Interval between expiry sweeps (concurrency §7.2 keeps batches small). */
 const SWEEP_INTERVAL_MS = 15_000;

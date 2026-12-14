@@ -1,13 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { PrismaService } from '../../../../shared/prisma/prisma.service';
-import { withTransaction, Tx } from '../../../../shared/prisma/transaction';
+import { PrismaService } from '../../../../shared/prisma/prisma.service.ts';
+import { withTransaction, Tx } from '../../../../shared/prisma/transaction.ts';
 import {
   DuplicatePnrError,
   IdempotencyConflictError,
   SeatClaimConflictError,
   SeatRetiredError,
-} from '../../domain/errors';
+} from '../../domain/errors.ts';
 import {
   BookingRecord,
   BookingRepository,
@@ -15,8 +15,8 @@ import {
   CreateBookingResult,
   ExpiredBooking,
   ListBookingsOptions,
-} from '../../domain/ports';
-import type { FareBreakdown } from '../../domain/fare';
+} from '../../domain/ports.ts';
+import type { FareBreakdown } from '../../domain/fare.ts';
 
 /**
  * The transactional core of the booking feature (ADR-009: raw SQL is

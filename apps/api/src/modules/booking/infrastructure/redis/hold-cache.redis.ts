@@ -1,9 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { REDIS } from '../../../../shared/redis/redis.module';
-import { RedisService } from '../../../../shared/redis/redis.service';
-import { holdKey } from '../../../../shared/redis/key-schema';
-import { HoldCache } from '../../domain/ports';
-import type { SeatRef } from '../../domain/seat-claim';
+import { REDIS } from '../../../../shared/redis/redis.module.ts';
+import { RedisService } from '../../../../shared/redis/redis.service.ts';
+import { holdKey } from '../../../../shared/redis/key-schema.ts';
+import { HoldCache } from '../../domain/ports.ts';
+import type { SeatRef } from '../../domain/seat-claim.ts';
 
 /**
  * Soft holds (ADR-003): a Redis key per seat purely so a second browser

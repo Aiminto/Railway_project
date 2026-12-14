@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Booking } from '../domain/booking';
+import { Booking } from '../domain/booking.ts';
 import {
   ClassSoldOutError,
   DuplicatePnrError,
@@ -11,11 +11,11 @@ import {
   SeatNotFoundError,
   SeatRetiredError,
   SeatUnavailableError,
-} from '../domain/errors';
-import { bookingCreatedEvent } from '../domain/events';
-import { calculateFare, FareConfig } from '../domain/fare';
-import { ValidationError } from '../../../shared/kernel/errors';
-import { AppError } from '../../../shared/kernel/errors';
+} from '../domain/errors.ts';
+import { bookingCreatedEvent } from '../domain/events.ts';
+import { calculateFare, FareConfig } from '../domain/fare.ts';
+import { ValidationError } from '../../../shared/kernel/errors.ts';
+import { AppError } from '../../../shared/kernel/errors.ts';
 import {
   BookingRecord,
   BookingRepository,
@@ -23,8 +23,8 @@ import {
   IdempotencyStore,
   ScheduleReader,
   SeatCatalog,
-} from '../domain/ports';
-import { generatePnr } from '../domain/pnr';
+} from '../domain/ports.ts';
+import { generatePnr } from '../domain/pnr.ts';
 import {
   SeatCandidate,
   SeatPreference,
@@ -32,8 +32,8 @@ import {
   TRAVEL_CLASSES,
   matchesPreference,
   sameSeat,
-} from '../domain/seat-claim';
-import type { CreateBookingCommand } from './dto/create-booking.command';
+} from '../domain/seat-claim.ts';
+import type { CreateBookingCommand } from './dto/create-booking.command.ts';
 
 export interface BookSeatDeps {
   bookings: BookingRepository;

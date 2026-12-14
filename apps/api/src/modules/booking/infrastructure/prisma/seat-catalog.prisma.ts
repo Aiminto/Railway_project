@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../../../../shared/prisma/prisma.service';
-import { SeatCandidate, SeatRef, TravelClass } from '../../domain/seat-claim';
-import { SeatCatalog } from '../../domain/ports';
+import { PrismaService } from '../../../../shared/prisma/prisma.service.ts';
+import { SeatCandidate, SeatRef, TravelClass } from '../../domain/seat-claim.ts';
+import { SeatCatalog } from '../../domain/ports.ts';
 
 /**
  * Reads of "what can be claimed" (domain-model §1.4).

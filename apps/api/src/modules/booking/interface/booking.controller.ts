@@ -12,14 +12,14 @@ import {
 } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { JwtAuthGuard, CurrentUser, AuthUser } from '../../../shared/http/jwt-auth.guard';
-import { RateLimit, RateLimitGuard } from '../../../shared/http/rate-limit.guard';
-import { BookSeat } from '../application/book-seat';
-import { GetBooking } from '../application/get-booking';
-import { ListBookings } from '../application/list-bookings';
-import { CreateBookingDto, requireIdempotencyKey } from './dto/create-booking.dto';
-import { ListBookingsQueryDto } from './dto/list-bookings.query';
-import { toBookingApi } from './presenters/booking.presenter';
+import { JwtAuthGuard, CurrentUser, AuthUser } from '../../../shared/http/jwt-auth.guard.ts';
+import { RateLimit, RateLimitGuard } from '../../../shared/http/rate-limit.guard.ts';
+import { BookSeat } from '../application/book-seat.ts';
+import { GetBooking } from '../application/get-booking.ts';
+import { ListBookings } from '../application/list-bookings.ts';
+import { CreateBookingDto, requireIdempotencyKey } from './dto/create-booking.dto.ts';
+import { ListBookingsQueryDto } from './dto/list-bookings.query.ts';
+import { toBookingApi } from './presenters/booking.presenter.ts';
 
 /**
  * HTTP edge for the Booking feature (api/openapi.yaml `/bookings`).

@@ -11,5 +11,10 @@
     "test:integration": "pnpm --filter @rail/api test:integration",
     "migrate": "pnpm --filter @rail/api migrate",
     "generate": "pnpm --filter @rail/api generate"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "mongodb": "^7.10.0"
   }
 }

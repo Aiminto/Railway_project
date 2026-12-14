@@ -1,6 +1,6 @@
 import { Global, Inject, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { loadEnv } from '../config/env';
-import { RedisService } from './redis.service';
+import { loadEnv } from '../config/env.ts';
+import { RedisService } from './redis.service.ts';
 
 export const REDIS = Symbol('REDIS');
 

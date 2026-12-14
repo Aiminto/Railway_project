@@ -1,7 +1,7 @@
-import { BookingStatus } from './booking-status';
-import type { FareBreakdown } from './fare';
-import { ValidationError } from '../../../shared/kernel/errors';
-import type { SeatRef } from './seat-claim';
+import { BookingStatus } from './booking-status.ts';
+import type { FareBreakdown } from './fare.ts';
+import { ValidationError } from '../../../shared/kernel/errors.ts';
+import type { SeatRef } from './seat-claim.ts';
 
 export interface BookingPassengerRow {
   seq: number;

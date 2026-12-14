@@ -1,6 +1,6 @@
-import { ValidationError } from '../../../shared/kernel/errors';
-import type { BookingStatus } from '../domain/booking-status';
-import { BookingRecord, BookingRepository } from '../domain/ports';
+import { ValidationError } from '../../../shared/kernel/errors.ts';
+import type { BookingStatus } from '../domain/booking-status.ts';
+import { BookingRecord, BookingRepository } from '../domain/ports.ts';
 
 export interface ListBookingsInput {
   userId: string;

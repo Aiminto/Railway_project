@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../../../../shared/prisma/prisma.service';
-import { ScheduleReader, ScheduleRun } from '../../domain/ports';
+import { PrismaService } from '../../../../shared/prisma/prisma.service.ts';
+import { ScheduleReader, ScheduleRun } from '../../domain/ports.ts';
 
 /**
  * Read side of the schedule module's anti-corruption layer (domain-model

@@ -17,8 +17,8 @@ import {
   ValidatorConstraint,
   ValidatorConstraintInterface,
 } from 'class-validator';
-import { FARE_TYPES, SEAT_PREFERENCES, FareType, SeatPreference } from '../../domain/seat-claim';
-import { ValidationError } from '../../../../shared/kernel/errors';
+import { FARE_TYPES, SEAT_PREFERENCES, FareType, SeatPreference } from '../../domain/seat-claim.ts';
+import { ValidationError } from '../../../../shared/kernel/errors.ts';
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 

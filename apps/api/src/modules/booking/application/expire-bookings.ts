@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { ExpiredBooking, BookingRepository } from '../domain/ports';
+import { ExpiredBooking, BookingRepository } from '../domain/ports.ts';
 
 export interface ExpireBookingsResult {
   scanned: number;
